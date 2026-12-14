@@ -201,6 +201,12 @@
   @keyframes toastin{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:none;}}
 
   /* MODAL */
+  .login-overlay{position:fixed;inset:0;background:var(--teal);display:none;align-items:center;justify-content:center;z-index:80;padding:20px;overflow:auto;}
+  .login-overlay.open{display:flex;}
+  .login-card{background:var(--cream);border-radius:18px;padding:22px 20px;width:100%;max-width:380px;box-shadow:0 18px 50px rgba(0,0,0,.3);}
+  .login-card h2{font-size:30px;margin:8px 0 2px;color:var(--teal);}
+  .login-card .btn{margin-top:8px;}
+  .lg-err{color:var(--warn);font-weight:600;min-height:18px;margin:10px 0 0;font-size:14px;}
   .modal-overlay{position:fixed;inset:0;background:rgba(20,30,32,.5);display:none;align-items:center;justify-content:center;z-index:70;padding:20px;}
   .modal-overlay.open{display:flex;}
   .modal{background:#fff;border-radius:18px;padding:22px;max-width:440px;width:100%;}
@@ -228,7 +234,7 @@
     </svg>
     <div class="brand-txt">
       <h1>Folio</h1>
-      <p class="header-sub" id="header-sub">Page après page, ton chantier · v6.4</p>
+      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.0</p>
     </div>
   </div>
   <span class="sync-dot" id="sync-dot" title="Statut"></span>
@@ -510,6 +516,11 @@
     <h2 class="screen-title">Réglages</h2>
 
     <details class="fieldset" open>
+      <summary>👥 Compte &amp; équipe</summary>
+      <div id="compte-zone"></div>
+    </details>
+
+    <details class="fieldset" open>
       <summary>📍 Localisation météo</summary>
       <div class="grid-2">
         <div class="field"><label>Latitude</label><input id="r-lat" type="number" step="0.0001"></div>
@@ -657,6 +668,27 @@
 </nav>
 
 <div id="toast-container"></div>
+<div class="login-overlay" id="login-overlay">
+  <div class="login-card">
+    <svg viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
+      <rect width="64" height="64" rx="14" fill="#1F4E5F"/>
+      <path d="M14 7 H39 L52 20 V57 H14 Z" fill="#f6f1e7"/>
+      <path d="M39 7 L52 20 H39 Z" fill="#C9A24B"/>
+      <path d="M21 30 H45 M21 38 H45 M21 46 H37" stroke="#1F4E5F" stroke-width="3" stroke-linecap="round" fill="none"/>
+    </svg>
+    <h2>Folio</h2>
+    <p class="screen-sub" id="lg-intro">Connecte-toi pour partager le journal avec ton équipe.</p>
+    <div class="field"><label>Ton nom</label><input id="lg-nom" autocomplete="username" autocapitalize="words"></div>
+    <div class="field"><label>Code PIN</label><input id="lg-pin" type="password" inputmode="numeric" autocomplete="current-password"></div>
+    <div id="lg-install" style="display:none">
+      <div class="field"><label>Code d'installation</label><input id="lg-code" inputmode="numeric" autocomplete="off" placeholder="EEG-0000-0000"></div>
+    </div>
+    <button type="button" class="btn btn-primary btn-block" id="lg-go">Se connecter</button>
+    <button type="button" class="btn btn-ghost btn-block" id="lg-mode" style="display:none">Première installation (chef)</button>
+    <button type="button" class="btn btn-ghost btn-block" id="lg-skip">Plus tard (sans synchro)</button>
+    <p class="lg-err" id="lg-err"></p>
+  </div>
+</div>
 <div class="modal-overlay" id="modal"><div class="modal" id="modal-box"></div></div>
 <div id="print-area"></div>
 <input type="file" id="import-file" accept=".json,application/json" hidden>
@@ -666,16 +698,18 @@
 'use strict';
 
 /* ═══════════ CONSTANTES & ÉTAT ═══════════ */
-const APP_VERSION='6.4';
+const APP_VERSION='7.0';
 const DB_NAME='journal-travaux-db';
-const DB_VERSION=5;
+const DB_VERSION=6;
 const STORES={
   projet:'projet', folios:'folios', complements:'complements', config:'config',
   rep_ouvriers:'repertoire_ouvriers', rep_materiel:'repertoire_materiel',
   rep_materiaux:'repertoire_materiaux', rep_visiteurs:'repertoire_visiteurs',
   /* §4.7 — Bibliothèque (ajout v5, non destructif : onupgradeneeded crée seulement les stores absents) */
   biblio_documents:'biblio_documents', biblio_extractions:'biblio_extractions',
-  biblio_projets_meta:'biblio_projets_meta', patterns_lib:'patterns_lib'
+  biblio_projets_meta:'biblio_projets_meta', patterns_lib:'patterns_lib',
+  /* v7 — synchro multi-appareils (ajout non destructif) */
+  sync_outbox:'sync_outbox', sync_meta:'sync_meta'
 };
 const LEGACY_DB_NAMES=['journal-travaux-db','journal_travaux','journal-travaux'];
 
@@ -706,8 +740,11 @@ function openDB(name=DB_NAME, version=DB_VERSION){
 function tx(store,mode='readonly'){ return db.transaction(store,mode).objectStore(store); }
 function dbGet(store,key){ return new Promise((res,rej)=>{const r=tx(store).get(key);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);}); }
 function dbAll(store){ return new Promise((res,rej)=>{const r=tx(store).getAll();r.onsuccess=()=>res(r.result||[]);r.onerror=()=>rej(r.error);}); }
-function dbPut(store,val){ return new Promise((res,rej)=>{const r=tx(store,'readwrite').put(val);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);}); }
-function dbDel(store,key){ return new Promise((res,rej)=>{const r=tx(store,'readwrite').delete(key);r.onsuccess=()=>res();r.onerror=()=>rej(r.error);}); }
+function dbPutRaw(store,val){ return new Promise((res,rej)=>{const r=tx(store,'readwrite').put(val);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);}); }
+function dbDelRaw(store,key){ return new Promise((res,rej)=>{const r=tx(store,'readwrite').delete(key);r.onsuccess=()=>res();r.onerror=()=>rej(r.error);}); }
+/* v7 : toute écriture d'un magasin partagé est notée dans la file d'envoi (synchro) */
+async function dbPut(store,val){ const r=await dbPutRaw(store,val); if(SYNC_TABLES[store]) await outboxAdd(store,val&&val.id,'put'); return r; }
+async function dbDel(store,key){ await dbDelRaw(store,key); if(SYNC_TABLES[store]) await outboxAdd(store,key,'del'); }
 function dbClear(store){ return new Promise((res,rej)=>{const r=tx(store,'readwrite').clear();r.onsuccess=()=>res();r.onerror=()=>rej(r.error);}); }
 
 /* ═══════════ HELPERS ═══════════ */
@@ -806,6 +843,7 @@ function lastFolioDateInJournal(no){
 }
 async function maybeRolloverJournal(){
   if(!state.projet) return;
+  if(estOuvrier()) return;                                   /* v7 : le N° de journal est géré par le chef */
   const curNo=currentJournalNo();
   const lastDate=lastFolioDateInJournal(curNo);
   if(!lastDate) return;                                      /* journal vide → pas de rotation */
@@ -1223,6 +1261,7 @@ async function renameProjet(id, newNom){
 
 /* ═══════════ NAVIGATION ═══════════ */
 function show(name){
+  if(pendingUpdate && name==='accueil'){ location.reload(); return; }
   state.screen=name;
   $$('.screen').forEach(s=>s.classList.toggle('active',s.dataset.screen===name));
   $$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.nav===name));
@@ -1317,7 +1356,7 @@ function projetToForm(p){
     jours_retard:(p.jours_retard!=null?p.jours_retard:0)
   };
 }
-function renderProjet(){ formFill($('#form-projet'), projetToForm(state.projet)); }
+function renderProjet(){ formFill($('#form-projet'), projetToForm(state.projet)); applyRoleUI(); }
 
 /* ═══════════ RENDER PROJETS (écran de bascule multi-chantier) ═══════════ */
 function renderProjetsScreen(){
@@ -1367,6 +1406,7 @@ $('#btn-create-projet').addEventListener('click', async ()=>{
 });
 
 $('#save-projet').addEventListener('click',async()=>{
+  if(connecte() && estOuvrier()){ toast('Réservé au chef','error'); return; }
   const d=formRead($('#form-projet'));
   /* Multi-projet : on édite le projet ACTIF (state.projet) — son id reste stable */
   const base=state.projet?{...state.projet}:{};
@@ -1396,7 +1436,13 @@ $('#save-projet').addEventListener('click',async()=>{
 /* ═══════════ FOLIO EDITOR ═══════════ */
 function nextFolioNo(){ const n=lastFolioNo()+1; return Math.min(n,30); }
 
+let folioSnap=null, complSnap=null;                          /* v7 : état à l'ouverture, pour fusionner sans écraser */
 function newFolio(){
+  if(connecte()){                                            /* v7 : un seul folio par jour, partagé par l'équipe */
+    const jn=currentJournalNo();
+    const ex=myFolios().find(x=>x.date===todayISO() && (Number(x.journal_no)||1)===jn);
+    if(ex){ toast('Le folio du jour existe déjà — je l\'ouvre'); openFolio(ex.id); return; }
+  }
   state.curFolioId=null;
   const f={ id:uid(), folio_no:nextFolioNo(), journal_no:currentJournalNo(), date:todayISO(), heures_debut:'06:30', heures_fin:'15:00',
     etat_atmospherique:'', temp_8h:null, temp_16h:null, ouvriers:[], statut:'brouillon',
@@ -1420,6 +1466,8 @@ function fillFolioForm(f){
   renderOuvriers(f.ouvriers||[]);
   curPhotos=Array.isArray(f.photos)?f.photos.slice():[]; renderPhotos();
   updateStatutPill(); showFolioHorodatage(f);
+  folioSnap=JSON.parse(JSON.stringify(f));
+  applyFolioLock(f);
   requestAnimationFrame(refreshFolioHints);
 }
 function renderOuvriers(rows){
@@ -1499,6 +1547,8 @@ function showFolioHorodatage(f){
 const _statutSel=$('#form-folio [name="statut"]'); if(_statutSel) _statutSel.addEventListener('change',updateStatutPill);
 
 async function doSaveFolio(forceStatut){
+  const cur0=state.curFolioId? state.folios.find(x=>String(x.id)===state.curFolioId) : null;
+  if(cur0 && verrouActif(cur0)){ await infoModal('Folio signé','Ce folio est signé : il ne peut plus être modifié. Pour corriger ou compléter, utilise son complément.'); return; }
   const d=formRead($('#form-folio'));
   let f=state.curFolioId? {...state.folios.find(x=>String(x.id)===state.curFolioId)} : {};
   Object.assign(f,d);
@@ -1513,6 +1563,8 @@ async function doSaveFolio(forceStatut){
   if(!f.created_at) f.created_at=new Date().toISOString();
   f.updated_at=new Date().toISOString();
   if(typeof harvestOuvriers==='function'){ try{ await harvestOuvriers(f.ouvriers); }catch(_){} }
+  /* v7 : fusion avec ce que l'équipe a écrit pendant que ce folio était ouvert */
+  if(cur0 && folioSnap){ const curNow=state.folios.find(x=>String(x.id)===String(f.id)); if(curNow && !same(curNow,folioSnap)){ const fid=f.id; f=merge3(folioSnap,f,curNow); f.id=fid; } }
   await putFolio(f);
   state.curFolioId=String(f.id);
   await loadState();
@@ -1525,6 +1577,9 @@ $('#save-folio-draft').addEventListener('click',()=>doSaveFolio('brouillon'));
 $('#folio-back').addEventListener('click',()=>show('historique'));
 $('#folio-delete').addEventListener('click',async()=>{
   if(!state.curFolioId){ show('historique'); return; }
+  const fd=state.folios.find(x=>String(x.id)===state.curFolioId);
+  if(fd && verrouActif(fd)){ await infoModal('Folio signé','Un folio signé ne peut pas être supprimé.'); return; }
+  if(connecte() && estOuvrier()){ toast('Réservé au chef','error'); return; }
   const ok=await confirmModal('Supprimer ce folio ?','Cette action est irréversible.');
   if(!ok) return;
   await dbDel(STORES.folios,state.curFolioId);
@@ -1585,16 +1640,17 @@ function blankCompl(folioNo){
   return { id:uid(), folio_no_ref:fn, folio_compl_no:fn, date_ref:(fol&&fol.date)||todayISO(),
            sections:{}, texte:'', case:'', projet_id:state.config.projet_id||'main' };
 }
-function newCompl(){ state.curComplId=null; editCompl=blankCompl(lastFolioNo()||1); renderComplEditor(); show('complement'); }
+function newCompl(){ state.curComplId=null; editCompl=blankCompl(lastFolioNo()||1); complSnap=null; renderComplEditor(); show('complement'); }
 function openCompl(id){
   const c=state.complements.find(x=>String(x.id)===String(id)); if(!c) return;
   state.curComplId=String(id); editCompl={...c, sections:{...(c.sections||{})}};
+  complSnap=JSON.parse(JSON.stringify(editCompl));
   renderComplEditor(); show('complement');
 }
 function openComplForFolio(folioNo, focusCase){
   const ex=findComplForFolio(folioNo);
-  if(ex){ state.curComplId=String(ex.id); editCompl={...ex, sections:{...(ex.sections||{})}}; }
-  else { state.curComplId=null; editCompl=blankCompl(folioNo); }
+  if(ex){ state.curComplId=String(ex.id); editCompl={...ex, sections:{...(ex.sections||{})}}; complSnap=JSON.parse(JSON.stringify(editCompl)); }
+  else { state.curComplId=null; editCompl=blankCompl(folioNo); complSnap=null; }
   if(focusCase && !(focusCase in editCompl.sections)) editCompl.sections[focusCase]='';
   renderComplEditor(focusCase); show('complement');
 }
@@ -1632,6 +1688,9 @@ $('#save-complement').addEventListener('click',async()=>{
   const c=editCompl; if(!c){ show('historique'); return; }
   Object.keys(c.sections).forEach(k=>{ if(!(c.sections[k]||'').trim()) delete c.sections[k]; });
   if(!c.folio_no_ref){ toast('Indique le folio concerné','error'); return; }
+  /* v7 : fusion avec ce que l'équipe a ajouté pendant que ce complément était ouvert */
+  if(state.curComplId && complSnap){ const curNow=state.complements.find(x=>String(x.id)===String(c.id));
+    if(curNow && !same(curNow,complSnap)){ const m=merge3(complSnap,c,curNow); Object.keys(c).forEach(k=>delete c[k]); Object.assign(c,m); if(!c.sections) c.sections={}; } }
   /* consolidation non destructive : récupérer les sections d'éventuels autres records du même folio */
   const dups=myCompls().filter(x=>String(x.id)!==String(c.id) && Number(x.folio_no_ref)===Number(c.folio_no_ref));
   for(const d of dups){
@@ -1650,6 +1709,7 @@ $('#save-complement').addEventListener('click',async()=>{
 $('#compl-back').addEventListener('click',()=>show('historique'));
 $('#compl-delete').addEventListener('click',async()=>{
   if(!state.curComplId){ show('historique'); return; }
+  if(connecte() && estOuvrier()){ toast('Réservé au chef','error'); return; }
   const ok=await confirmModal('Supprimer ce complément ?','Cette action est irréversible.'); if(!ok) return;
   await dbDel(STORES.complements,state.curComplId); state.curComplId=null; await loadState();
   syncDot('dirty'); toast('Complément supprimé'); show('historique');
@@ -2206,6 +2266,7 @@ function renderReglages(){
   $('#r-owner').value=c.gh_owner||''; $('#r-repo').value=c.gh_repo||''; $('#r-branch').value=c.gh_branch||'main'; $('#r-token').value=c.gh_token||'';
   $('#r-aikey').value=c.anthropic_key||''; $('#r-aimodel').value=c.anthropic_model||DEFAULT_CONFIG.anthropic_model;
   renderJournalsList();
+  renderCompte();
 }
 function renderJournalsList(){
   const ul=$('#journals-list');
@@ -2250,7 +2311,9 @@ $('#r-reset').addEventListener('click',async()=>{
   const ok=await confirmModal('Tout effacer ?','Efface projet, folios et compléments de CET appareil. Exporte avant si besoin.');
   if(!ok) return;
   await dbClear(STORES.projet); await dbClear(STORES.folios); await dbClear(STORES.complements);
-  await loadState(); show('accueil'); toast('Données effacées');
+  await dbClear(STORES.sync_meta); await dbClear(STORES.sync_outbox); SBS.cursors={}; await saveSBS();
+  await loadState(); show('accueil'); toast(SB?'Données effacées de cet appareil — récupération depuis le serveur…':'Données effacées');
+  if(SB) runSync(true);
 });
 
 /* ═══════════ EXPORT / IMPORT JSON ═══════════ */
@@ -2275,7 +2338,7 @@ $('#import-file').addEventListener('change',async e=>{
   const file=e.target.files[0]; if(!file) return;
   try{
     const data=JSON.parse(await file.text());
-    const ok=await confirmModal('Importer ce JSON ?','Cela REMPLACE les données locales actuelles.');
+    const ok=await confirmModal('Importer ce JSON ?','Les folios du fichier sont ajoutés à ceux de cet appareil ; un folio déjà présent est mis à jour. Rien n\'est effacé.');
     if(!ok){ e.target.value=''; return; }
     await importData(data);
     await loadState(); show('accueil');
@@ -2614,16 +2677,531 @@ async function tryRecoverLegacy(){
   }
 }
 
+/* ═══════════ v7 — COMPTE, ÉQUIPE & SYNCHRONISATION (Supabase) ═══════════
+   Principe : l'app reste « hors-ligne d'abord » (IndexedDB). Chaque écriture locale est notée dans
+   une file d'envoi (sync_outbox). Quand on est connecté et en ligne : on reçoit les nouveautés du
+   serveur, on fusionne (3 voies, case par case), puis on envoie. La base Supabase refuse elle-même
+   toute modification d'un folio signé et toute signature par un ouvrier.                          */
+const SB_URL='https://uodfktuflhpafdlqeukj.supabase.co';
+const SB_KEY='sb_publishable_F-MU8gsMtyeuzPRG1EijOw_80-HAXSo';
+const SB_DOMAINE='equipe.folio.invalid';
+const SYNC_TABLES={
+  projet:{table:'projets', wrap:true}, folios:{table:'folios', wrap:true}, complements:{table:'complements', wrap:true},
+  repertoire_ouvriers:{table:'repertoires', wrap:false}, repertoire_materiel:{table:'repertoires', wrap:false},
+  repertoire_materiaux:{table:'repertoires', wrap:false}, repertoire_visiteurs:{table:'repertoires', wrap:false}
+};
+const TABLE_STORE={ projets:'projet', folios:'folios', complements:'complements' };
+const PULL_TABLES=['projets','folios','complements','repertoires'];
+const STATUTS_FERMES=['Signé','Validé','Archivé'];
+
+let SB=null;                                   /* session : {access_token, refresh_token, expires_at, user_id, nom, role} */
+let SBS={ cursors:{}, last:null, skip:false }; /* état de synchro de CET appareil */
+let syncTimer=null, syncBusy=false, syncAgain=false, pendingUpdate=false;
+
+function slugNom(n){
+  return String(n||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
+    .replace(/[^a-z0-9]+/g,'.').replace(/^\.+|\.+$/g,'').slice(0,40);
+}
+function connecte(){ return !!SB; }
+function monRole(){ return SB&&SB.role||null; }
+function estOuvrier(){ return monRole()==='ouvrier'; }
+function estSigne(f){ return !!f && (STATUTS_FERMES.includes(f.statut) || f.signature_entrepreneur==='Signé' || f.signature_prepose==='Signé'); }
+function verrouActif(f){ return connecte() && estSigne(f); }
+async function loadSB(){
+  const s=await dbGet(STORES.config,'sb_session'); SB=s&&s.value||null;
+  const t=await dbGet(STORES.config,'sb_sync'); SBS={cursors:{}, last:null, skip:false, ...(t&&t.value||{})};
+}
+async function saveSB(){ await dbPutRaw(STORES.config,{id:'sb_session',value:SB}); }
+async function saveSBS(){ await dbPutRaw(STORES.config,{id:'sb_sync',value:SBS}); }
+
+/* ── Appels serveur ── */
+async function sbAuth(path, body){
+  const r=await fetch(SB_URL+'/auth/v1/'+path,{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){ const e=new Error(j.error_description||j.msg||j.message||('HTTP '+r.status)); e.status=r.status; throw e; }
+  return j;
+}
+async function sbToken(force){
+  if(!SB) { const e=new Error('Non connecté'); e.status=401; throw e; }
+  if(!force && Date.now() < (SB.expires_at||0)-60000) return SB.access_token;
+  try{
+    const j=await sbAuth('token?grant_type=refresh_token',{refresh_token:SB.refresh_token});
+    SB={...SB, access_token:j.access_token, refresh_token:j.refresh_token, expires_at:Date.now()+(j.expires_in||3600)*1000};
+    await saveSB(); return SB.access_token;
+  }catch(e){
+    if(e.status===400||e.status===401||e.status===403){ await sbLogout(true); toast('Session terminée — reconnecte-toi','error'); showLogin(); }
+    throw e;
+  }
+}
+async function sbRest(method, path, body, prefer, retried){
+  const tok=await sbToken();
+  const h={apikey:SB_KEY, Authorization:'Bearer '+tok, 'Content-Type':'application/json'};
+  if(prefer) h.Prefer=prefer;
+  const r=await fetch(SB_URL+'/rest/v1/'+path,{method,headers:h,body:body!==undefined?JSON.stringify(body):undefined,cache:'no-store'});
+  const t=await r.text(); let j=null; try{ j=t?JSON.parse(t):null; }catch(_){ j=t; }
+  if(r.status===401 && !retried){ await sbToken(true); return sbRest(method,path,body,prefer,true); }
+  if(!r.ok){ const e=new Error((j&&j.message)||('HTTP '+r.status)); e.status=r.status; e.code=j&&j.code; throw e; }
+  return j;
+}
+async function sbEquipe(action, extra){
+  const h={apikey:SB_KEY,'Content-Type':'application/json'};
+  if(SB && action!=='installer' && action!=='etat') h.Authorization='Bearer '+await sbToken();
+  const r=await fetch(SB_URL+'/functions/v1/folio-equipe',{method:'POST',headers:h,body:JSON.stringify({action,...(extra||{})}),cache:'no-store'});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+
+/* ── Connexion ── */
+async function sbLogin(nom, pin){
+  const ident=slugNom(nom);
+  if(!ident) throw new Error('Indique ton nom');
+  let j;
+  try{ j=await sbAuth('token?grant_type=password',{email:ident+'@'+SB_DOMAINE, password:String(pin||'').trim()}); }
+  catch(e){ if(e.status===400) throw new Error('Nom ou code PIN incorrect'); throw e; }
+  SB={access_token:j.access_token, refresh_token:j.refresh_token, expires_at:Date.now()+(j.expires_in||3600)*1000, user_id:j.user&&j.user.id};
+  const p=await sbRest('GET','profils?select=nom,role,actif&id=eq.'+encodeURIComponent(SB.user_id));
+  if(!p||!p.length||!p[0].actif){ SB=null; throw new Error('Compte non reconnu dans l\'équipe'); }
+  SB.nom=p[0].nom; SB.role=p[0].role;
+  await saveSB();
+  SBS.skip=false; await saveSBS();
+  if(!state.config.auteur){ state.config.auteur=SB.nom; await saveConfig(); }
+}
+async function sbLogout(silencieux){
+  SB=null; try{ await dbDelRaw(STORES.config,'sb_session'); }catch(_){}
+  syncDot('idle');
+  if(!silencieux) toast('Déconnecté — tes données restent sur cet appareil');
+}
+
+/* ── File d'envoi ── */
+function skey(store,id){ return store+'|'+id; }
+async function outboxAdd(store,id,op){
+  if(!SYNC_TABLES[store] || id===undefined || id===null || id==='') return;
+  if(store==='projet' && estOuvrier()) return;                /* le chantier n'est modifiable que par le chef */
+  await dbPutRaw(STORES.sync_outbox,{id:skey(store,id), store, rid:String(id), op, t:Date.now()+Math.random()});
+  scheduleSync();
+}
+function toData(store,rec){
+  if(SYNC_TABLES[store].wrap) return rec&&rec.value!==undefined?rec.value:rec;
+  const o={...rec}; return o;
+}
+function fromData(store,id,data){
+  return SYNC_TABLES[store].wrap ? {id:String(id), value:{...data, id:data&&data.id!==undefined?data.id:id}} : {...data, id:String(id)};
+}
+async function marquerToutLocal(){                              /* 1re synchro de l'appareil : tout ce qui n'a jamais été envoyé part */
+  for(const store of Object.keys(SYNC_TABLES)){
+    if(store==='projet' && estOuvrier()) continue;
+    const recs=await dbAll(store);
+    for(const r of recs){
+      const k=skey(store,r.id);
+      if(await dbGet(STORES.sync_meta,k)) continue;
+      if(await dbGet(STORES.sync_outbox,k)) continue;
+      await dbPutRaw(STORES.sync_outbox,{id:k, store, rid:String(r.id), op:'put', t:Date.now()+Math.random()});
+    }
+  }
+}
+
+/* ── Fusion 3 voies : base (dernière version serveur connue), mienne, la leur ── */
+const isObj=x=>x!==null && typeof x==='object' && !Array.isArray(x);
+const same=(a,b)=>JSON.stringify(a===undefined?null:a)===JSON.stringify(b===undefined?null:b);
+const COLLAB_KEY=/^case_|^notes$|^texte$|^description$/;
+function fusionTexte(b,m,t){
+  b=String(b||''); m=String(m||''); t=String(t||'');
+  if(!m.trim()) return t; if(!t.trim()) return m;
+  if(m.includes(t)) return m; if(t.includes(m)) return t;
+  if(b && m.startsWith(b) && t.startsWith(b)) return t+'\n'+m.slice(b.length).replace(/^\s+/,'');
+  return t+'\n'+m;
+}
+function cleOuv(o){ return (String(o&&o.classe||'').trim()+'|'+String(o&&o.metier||'').trim()).toLowerCase(); }
+function fusionListe(b,m,t,key){
+  b=Array.isArray(b)?b:[];
+  const objets=[...b,...m,...t].some(isObj);
+  if(objets && key==='ouvriers'){
+    const map=a=>{ const o={}; a.forEach(x=>{ o[cleOuv(x)]=x; }); return o; };
+    const r=merge3(map(b),map(m),map(t));
+    return Object.values(r).filter(Boolean);
+  }
+  const S=a=>new Set(a.map(x=>JSON.stringify(x)));
+  const sb=S(b), sm=S(m), st=S(t), out=[], vu=new Set();
+  [...t,...m].forEach(x=>{ const s=JSON.stringify(x); if(vu.has(s)) return;
+    const garde=(sm.has(s)&&st.has(s)) || (sm.has(s)&&!sb.has(s)) || (st.has(s)&&!sb.has(s));
+    if(garde){ vu.add(s); out.push(x); } });
+  return out;
+}
+function merge3(base,mine,theirs,collab){
+  base=isObj(base)?base:{}; mine=isObj(mine)?mine:{}; theirs=isObj(theirs)?theirs:{};
+  const out={};
+  new Set([...Object.keys(base),...Object.keys(mine),...Object.keys(theirs)]).forEach(k=>{
+    const b=base[k], m=mine[k], t=theirs[k];
+    let v;
+    if(same(m,t)) v=(m!==undefined?m:t);
+    else if(same(m,b)) v=t;                                    /* seul l'autre a changé */
+    else if(same(t,b)) v=m;                                    /* seul moi ai changé */
+    else if(isObj(m)&&isObj(t)) v=merge3(b,m,t,k==='sections');
+    else if(Array.isArray(m)&&Array.isArray(t)) v=fusionListe(b,m,t,k);
+    else if(typeof m==='string'&&typeof t==='string'&&(collab||COLLAB_KEY.test(k))) v=fusionTexte(b,m,t);
+    else v=(m!==undefined?m:t);                                /* conflit sur un champ simple : ma version */
+    if(v!==undefined) out[k]=v;
+  });
+  return out;
+}
+
+/* ── Réception ── */
+async function applyRemote(table,row,force){
+  const store = table==='repertoires' ? row.store : TABLE_STORE[table];
+  if(!store || !SYNC_TABLES[store]) return 0;
+  const key=skey(store,row.id);
+  const meta=await dbGet(STORES.sync_meta,key);
+  if(!force && meta && meta.rev===row.rev) return 0;
+  const ob=await dbGet(STORES.sync_outbox,key);
+  if(row.supprime){
+    await dbDelRaw(store,row.id); await dbDelRaw(STORES.sync_meta,key);
+    if(ob) await dbDelRaw(STORES.sync_outbox,key);
+    return 1;
+  }
+  if(ob && meta){                                              /* modifs locales en attente → fusion */
+    if(ob.op==='put'){
+      const loc=await dbGet(store,row.id);
+      const merged=merge3(meta.base||{}, loc?toData(store,loc):{}, row.data||{});
+      await dbPutRaw(store, fromData(store,row.id,merged));
+    }
+    await dbPutRaw(STORES.sync_meta,{id:key, base:row.data||{}, rev:row.rev});
+    return 1;
+  }
+  await dbPutRaw(store, fromData(store,row.id,row.data||{}));   /* le serveur fait foi */
+  await dbPutRaw(STORES.sync_meta,{id:key, base:row.data||{}, rev:row.rev});
+  if(ob) await dbDelRaw(STORES.sync_outbox,key);
+  return 1;
+}
+async function sbPull(){
+  let changes=0;
+  for(const table of PULL_TABLES){
+    let since=SBS.cursors[table]||null, chevauche=true;
+    for(let page=0; page<100; page++){
+      let q=table+'?select=*&order=updated_at.asc&limit=500';
+      if(since){
+        const s=chevauche? new Date(new Date(since).getTime()-120000).toISOString() : since;
+        q+='&updated_at=gt.'+encodeURIComponent(s);
+      }
+      const rows=await sbRest('GET',q)||[];
+      for(const row of rows) changes+=await applyRemote(table,row);
+      if(rows.length){ const last=rows[rows.length-1].updated_at; if(!SBS.cursors[table] || last>SBS.cursors[table]) SBS.cursors[table]=last; since=last; chevauche=false; }
+      if(rows.length<500) break;
+    }
+  }
+  await saveSBS();
+  return changes;
+}
+function filtre(conf,store,rid){
+  return conf.table==='repertoires' ? 'store=eq.'+encodeURIComponent(store)+'&id=eq.'+encodeURIComponent(rid) : 'id=eq.'+encodeURIComponent(rid);
+}
+async function relireUn(store,rid){
+  const conf=SYNC_TABLES[store];
+  const rows=await sbRest('GET',conf.table+'?select=*&'+filtre(conf,store,rid));
+  if(rows&&rows.length){ await applyRemote(conf.table,rows[0],true); return rows[0]; }
+  return null;
+}
+
+/* ── Envoi ── */
+async function sbPush(){
+  const obs=(await dbAll(STORES.sync_outbox)).sort((a,b)=>a.t-b.t);
+  const ordre={projet:0,folios:1,complements:2}; obs.sort((a,b)=>(ordre[a.store]??3)-(ordre[b.store]??3));
+  let envoyes=0;
+  for(const ob of obs){
+    const conf=SYNC_TABLES[ob.store];
+    if(!conf){ await dbDelRaw(STORES.sync_outbox,ob.id); continue; }
+    if(ob.store==='projet' && estOuvrier()){ await dbDelRaw(STORES.sync_outbox,ob.id); await relireUn(ob.store,ob.rid); continue; }
+    const meta=await dbGet(STORES.sync_meta,ob.id);
+    const flt=filtre(conf,ob.store,ob.rid);
+    let loc=null;
+    try{
+      if(ob.op==='del'){
+        if(!meta){ await dbDelRaw(STORES.sync_outbox,ob.id); continue; }
+        const r=await sbRest('PATCH',conf.table+'?'+flt+'&rev=eq.'+meta.rev,{supprime:true},'return=representation');
+        if(r&&r.length){ await dbDelRaw(STORES.sync_meta,ob.id); await dbDelRaw(STORES.sync_outbox,ob.id); envoyes++; }
+        else await relireUn(ob.store,ob.rid);
+        continue;
+      }
+      loc=await dbGet(ob.store,ob.rid);
+      if(!loc){ await dbDelRaw(STORES.sync_outbox,ob.id); continue; }
+      const data=toData(ob.store,loc);
+      let r;
+      if(meta){
+        r=await sbRest('PATCH',conf.table+'?'+flt+'&rev=eq.'+meta.rev,{data},'return=representation');
+        if(!r||!r.length){ await relireUn(ob.store,ob.rid); continue; }   /* modifié ailleurs entre-temps : fusion, renvoi au tour suivant */
+      }else{
+        const body={id:ob.rid, data}; if(conf.table==='repertoires') body.store=ob.store;
+        try{ r=await sbRest('POST',conf.table,body,'return=representation'); }
+        catch(e){
+          if(e.status===409 && ob.store==='folios' && /folios_numero_unique/.test(e.message)){ await fusionNumero(ob,data); continue; }
+          if(e.status===409){ await relireUn(ob.store,ob.rid); continue; }
+          throw e;
+        }
+      }
+      const row=r[0];
+      await dbPutRaw(STORES.sync_meta,{id:ob.id, base:row.data||{}, rev:row.rev});
+      const cur=await dbGet(STORES.sync_outbox,ob.id);
+      if(cur && cur.t===ob.t) await dbDelRaw(STORES.sync_outbox,ob.id);   /* sinon : nouvelle saisie pendant l'envoi, on renverra */
+      envoyes++;
+    }catch(e){
+      if(e.code==='P0001' || e.code==='42501' || e.status===403){ await refusServeur(ob,loc,e); continue; }
+      throw e;                                                           /* réseau… : on réessaiera */
+    }
+  }
+  return envoyes;
+}
+/* Deux appareils ont créé le même N° de folio hors-ligne */
+async function fusionNumero(ob,data){
+  const q='folios?select=*&supprime=eq.false&projet_id=eq.'+encodeURIComponent(data.projet_id||'main')
+    +'&journal_no=eq.'+(Number(data.journal_no)||1)+'&folio_no=eq.'+(Number(data.folio_no)||0);
+  const rows=await sbRest('GET',q)||[];
+  const srv=rows[0];
+  if(srv && !srv.signe && srv.data && srv.data.date===data.date){         /* même jour : on fusionne dans le folio existant */
+    const merged=merge3({}, data, srv.data);
+    merged.id=srv.id;
+    await dbDelRaw(STORES.folios,ob.rid); await dbDelRaw(STORES.sync_outbox,ob.id);
+    await dbPutRaw(STORES.folios,{id:srv.id, value:merged});
+    await dbPutRaw(STORES.sync_meta,{id:skey('folios',srv.id), base:srv.data, rev:srv.rev});
+    await dbPutRaw(STORES.sync_outbox,{id:skey('folios',srv.id), store:'folios', rid:String(srv.id), op:'put', t:Date.now()+Math.random()});
+    if(String(state.curFolioId)===String(ob.rid)) state.curFolioId=String(srv.id);
+    toast('Folio N°'+pad(data.folio_no)+' du même jour : vos saisies ont été réunies ✓','success');
+  }else{                                                                  /* autre jour ou folio signé : on renumérote */
+    const all=await sbRest('GET','folios?select=folio_no&supprime=eq.false&projet_id=eq.'+encodeURIComponent(data.projet_id||'main')+'&journal_no=eq.'+(Number(data.journal_no)||1)+'&order=folio_no.desc&limit=1')||[];
+    const locaux=(await dbAll(STORES.folios)).map(x=>x.value||x).filter(f=>(f.projet_id||'main')===(data.projet_id||'main')&&(Number(f.journal_no)||1)===(Number(data.journal_no)||1));
+    const n=Math.max(Number(all[0]&&all[0].folio_no)||0, ...locaux.map(f=>Number(f.folio_no)||0))+1;
+    await dbPutRaw(STORES.folios,{id:ob.rid, value:{...data, folio_no:n}});
+    toast('Folio renuméroté N°'+pad(n)+' (le N°'+pad(data.folio_no)+' existait déjà)','success');
+  }
+}
+/* La base a refusé : on remet la version serveur, sans perdre le travail quand c'est possible */
+async function refusServeur(ob,loc,e){
+  const msg=String(e.message||'');
+  const locData=loc?toData(ob.store,loc):null;
+  if(/SIGNATURE_CHEF/.test(msg) && locData){
+    const srv=await sbRest('GET','folios?select=*&id=eq.'+encodeURIComponent(ob.rid))||[];
+    const s=srv[0]&&srv[0].data||{};
+    const corr={...locData, statut:STATUTS_FERMES.includes(s.statut)?s.statut:(STATUTS_FERMES.includes(locData.statut)?'À signer':locData.statut),
+      signature_prepose:s.signature_prepose||'', signature_entrepreneur:s.signature_entrepreneur||''};
+    await dbPutRaw(ob.store,fromData(ob.store,ob.rid,corr));
+    toast('Seul le chef peut signer — ton folio est envoyé « À signer »','error');
+    return;                                                               /* l'envoi reste en file, il repartira corrigé */
+  }
+  await dbDelRaw(STORES.sync_outbox,ob.id);
+  const row=await relireUn(ob.store,ob.rid);
+  if(/FOLIO_SIGNE/.test(msg) && locData && row){
+    const sauve=await sauverDansComplement(locData,row.data||{});
+    toast('Folio N°'+pad(locData.folio_no)+' signé : il ne peut plus changer.'+(sauve?' Tes ajouts sont dans son complément.':''),'error');
+  }else if(/COMPLEMENT_SIGNE/.test(msg)){
+    toast('Complément d\'un folio signé : on peut ajouter du texte, pas modifier l\'existant','error');
+  }else if(/SUPPRESSION/.test(msg)){
+    toast('Suppression refusée — réservée au chef (et impossible sur un folio signé)','error');
+  }else{
+    toast('Réservé au chef — modification annulée','error');
+  }
+  if(!row && ob.op==='put'){ /* jamais arrivé sur le serveur : on le laisse sur l'appareil */ }
+}
+async function sauverDansComplement(loc,srv){
+  const ajout={};
+  CASE_LIST.forEach(L=>{
+    const a=String(loc['case_'+L]||'').trim(), b=String(srv['case_'+L]||'').trim();
+    if(!a || a===b || b.includes(a)) return;
+    ajout[L]=(b && a.startsWith(b)) ? a.slice(b.length).trim() : a;
+  });
+  if(!Object.keys(ajout).length) return false;
+  const pid=srv.projet_id||'main', no=Number(srv.folio_no)||0;
+  const tous=(await dbAll(STORES.complements)).map(x=>x.value||x);
+  let c=tous.find(x=>(x.projet_id||'main')===pid && Number(x.folio_no_ref)===no);
+  c=c?{...c, sections:{...(c.sections||{})}}:{id:uid(), folio_no_ref:no, folio_compl_no:no, date_ref:srv.date||todayISO(), sections:{}, projet_id:pid};
+  Object.keys(ajout).forEach(L=>{ if(L==='A') return; c.sections[L]=(c.sections[L]?c.sections[L]+'\n':'')+ajout[L]; });
+  await putCompl(normCompl(c));
+  return true;
+}
+
+/* ── Orchestration ── */
+function scheduleSync(ms){ if(!SB) return; clearTimeout(syncTimer); syncTimer=setTimeout(()=>runSync(),ms||1500); }
+async function runSync(manuel){
+  if(!SB) return;
+  if(!navigator.onLine){ syncDot('dirty'); if(manuel) toast('Pas de réseau — la synchro se fera au retour du réseau'); return; }
+  if(syncBusy){ syncAgain=true; return; }
+  syncBusy=true;
+  try{
+    if(!Object.keys(SBS.cursors||{}).length) await marquerToutLocal();
+    let ch=await sbPull();
+    const env=await sbPush();
+    if(env) ch+=await sbPull();
+    SBS.last=new Date().toISOString(); await saveSBS();
+    const reste=(await dbAll(STORES.sync_outbox)).length;
+    syncDot(reste?'dirty':'synced');
+    if(ch) await rafraichirApresSync();
+    if(manuel) toast(reste?'Synchro partielle — '+reste+' élément(s) en attente':'Synchronisé ✓', reste?'':'success');
+    if(state.screen==='reglages') renderCompte();
+  }catch(e){
+    console.warn('Synchro',e);
+    syncDot(SB?'error':'idle');
+    if(manuel) toast('Synchro impossible : '+e.message,'error');
+  }finally{
+    syncBusy=false;
+    if(syncAgain){ syncAgain=false; scheduleSync(500); }
+  }
+}
+async function rafraichirApresSync(){
+  await loadState();
+  const s=state.screen;
+  if(s==='accueil') renderAccueil();
+  else if(s==='historique') renderHistorique();
+  else if(s==='projets') renderProjetsScreen();
+  $('#header-sub').textContent=`${projetNom()} · v${APP_VERSION}`;
+}
+
+/* ── Mise à jour automatique de l'app ── */
+async function checkUpdate(){
+  try{
+    const r=await fetch('./index.html?v='+Date.now(),{cache:'no-store'}); if(!r.ok) return;
+    const m=(await r.text()).match(/const APP_VERSION='([^']+)'/);
+    if(m && m[1]!==APP_VERSION){
+      if(['folio','complement','projet'].includes(state.screen)){ if(!pendingUpdate) toast('Nouvelle version de Folio — elle s\'installera au retour à l\'accueil'); pendingUpdate=true; }
+      else location.reload();
+    }
+  }catch(_){}
+}
+
+/* ── Écran de connexion ── */
+let loginMode='connexion';
+function showLogin(){
+  const o=$('#login-overlay'); if(!o) return;
+  $('#lg-err').textContent=''; $('#lg-pin').value='';
+  setLoginMode('connexion');
+  o.classList.add('open');
+  sbEquipe('etat').then(j=>{ $('#lg-mode').style.display=j.chef_existe?'none':''; }).catch(()=>{});
+}
+function hideLogin(){ const o=$('#login-overlay'); if(o) o.classList.remove('open'); }
+function setLoginMode(m){
+  loginMode=m;
+  $('#lg-install').style.display=m==='installation'?'':'none';
+  $('#lg-go').textContent=m==='installation'?'Créer le compte chef':'Se connecter';
+  $('#lg-mode').textContent=m==='installation'?'J\'ai déjà un compte':'Première installation (chef)';
+  $('#lg-intro').textContent=m==='installation'
+    ? 'Première fois : choisis ton nom et un code PIN d\'au moins 6 chiffres. Ce sera le compte chef.'
+    : 'Connecte-toi pour partager le journal avec ton équipe.';
+}
+async function loginGo(){
+  const nom=$('#lg-nom').value.trim(), pin=$('#lg-pin').value.trim(), err=$('#lg-err');
+  err.textContent='';
+  if(!nom||!pin){ err.textContent='Indique ton nom et ton code PIN'; return; }
+  if(!navigator.onLine){ err.textContent='Pas de réseau : la connexion demande internet (une seule fois)'; return; }
+  const btn=$('#lg-go'); btn.disabled=true;
+  try{
+    if(loginMode==='installation') await sbEquipe('installer',{code:$('#lg-code').value, nom, pin});
+    await sbLogin(nom,pin);
+    hideLogin();
+    toast('Bienvenue '+SB.nom+' ✓ — synchronisation…','success');
+    applyRoleUI();
+    if(state.screen==='reglages') renderCompte();
+    await runSync(true);
+  }catch(e){ err.textContent=e.message; }
+  finally{ btn.disabled=false; }
+}
+
+/* ── Rôles dans l'interface (la base fait foi, ceci évite les mauvaises surprises) ── */
+function applyRoleUI(){
+  const ouv=estOuvrier();
+  const fp=$('#form-projet');
+  if(fp){ fp.querySelectorAll('input,select,textarea').forEach(el=>{ el.disabled=ouv; }); }
+  const sp=$('#save-projet'); if(sp) sp.disabled=ouv;
+}
+function applyFolioLock(f){
+  const form=$('#form-folio'); if(!form) return;
+  const lock=verrouActif(f);
+  form.querySelectorAll('input,select,textarea').forEach(el=>{ el.disabled=lock; });
+  ['#add-ouvrier','#add-photo','#btn-meteo','#save-folio','#save-folio-draft','#folio-delete'].forEach(s=>{ const b=$(s); if(b) b.disabled=lock; });
+  form.querySelectorAll('.row-del,.photo-del').forEach(b=>{ b.disabled=lock; });
+  if(!lock && estOuvrier()){
+    form.querySelectorAll('[name="signature_prepose"],[name="signature_entrepreneur"]').forEach(el=>{ el.disabled=true; });
+    form.querySelectorAll('[name="statut"] option').forEach(o=>{ o.disabled=STATUTS_FERMES.includes(o.value||o.textContent); });
+  }else{
+    form.querySelectorAll('[name="statut"] option').forEach(o=>{ o.disabled=false; });
+  }
+  const h=$('#folio-horo');
+  if(h && lock) h.textContent='🔒 Signé — lecture seule. Pour corriger : complément.';
+}
+
+/* ── Réglages : compte & équipe ── */
+async function renderCompte(){
+  const z=$('#compte-zone'); if(!z) return;
+  if(!SB){
+    z.innerHTML='<p class="screen-sub">Non connecté : tes données restent sur cet appareil.</p>'
+      +'<button type="button" class="btn btn-primary btn-block" id="cpt-login">Se connecter</button>';
+    $('#cpt-login').onclick=()=>showLogin();
+    return;
+  }
+  const last=SBS.last?new Date(SBS.last):null;
+  const lastTxt=last?last.toLocaleString('fr-BE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'jamais';
+  let html='<p class="screen-sub"><strong>'+esc(SB.nom)+'</strong> · '+(SB.role==='chef'?'Chef':'Ouvrier')+' · dernière synchro : '+esc(lastTxt)+'</p>'
+    +'<div class="grid-2" style="margin-bottom:10px;"><button type="button" class="btn btn-secondary" id="cpt-sync">Synchroniser</button>'
+    +'<button type="button" class="btn btn-ghost" id="cpt-out">Se déconnecter</button></div>';
+  if(SB.role==='chef'){
+    html+='<h3 class="section-title" style="margin-top:6px;">Équipe</h3><ul class="folio-list" id="cpt-equipe"><li class="empty-state">Chargement…</li></ul>'
+      +'<div class="grid-2" style="margin-top:10px;"><div class="field"><label>Nom de l\'ouvrier</label><input id="cpt-nom" autocomplete="off"></div>'
+      +'<div class="field"><label>Code PIN (6 chiffres)</label><input id="cpt-pin" inputmode="numeric" autocomplete="off"></div></div>'
+      +'<button type="button" class="btn btn-primary btn-block" id="cpt-add">＋ Ajouter l\'ouvrier</button>'
+      +'<p class="screen-sub" style="margin-top:8px;">Donne-lui le lien de Folio, son nom et son code PIN. Il pourra remplir les folios non signés ; seul toi peux signer.</p>';
+  }
+  z.innerHTML=html;
+  $('#cpt-sync').onclick=()=>runSync(true);
+  $('#cpt-out').onclick=async()=>{ const ok=await confirmModal('Se déconnecter ?','Les données restent sur cet appareil. La synchro reprendra à la prochaine connexion.'); if(!ok) return; await sbLogout(); applyRoleUI(); renderCompte(); };
+  if(SB.role==='chef'){
+    $('#cpt-add').onclick=async()=>{
+      const nom=$('#cpt-nom').value.trim(), pin=$('#cpt-pin').value.trim();
+      if(!nom||!pin){ toast('Indique le nom et le code PIN','error'); return; }
+      try{ await sbEquipe('ajouter',{nom,pin}); toast(nom+' ajouté ✓ — identifiant : '+nom+', PIN : '+pin,'success'); $('#cpt-nom').value=''; $('#cpt-pin').value=''; renderEquipe(); }
+      catch(e){ toast(e.message,'error'); }
+    };
+    renderEquipe();
+  }
+}
+async function renderEquipe(){
+  const ul=$('#cpt-equipe'); if(!ul) return;
+  try{
+    const membres=await sbRest('GET','profils?select=id,nom,role&order=role.asc,nom.asc')||[];
+    ul.innerHTML=membres.map(m=>'<li class="folio-item"><div class="folio-info"><div class="folio-date">'+esc(m.nom)+'</div>'
+      +'<div class="folio-summary">'+(m.role==='chef'?'Chef':'Ouvrier')+'</div></div>'
+      +(m.role==='ouvrier'?'<div style="display:flex;gap:6px;"><button class="btn btn-ghost btn-compact" data-pin="'+esc(m.id)+'">PIN</button>'
+        +'<button class="btn btn-ghost btn-compact" data-del="'+esc(m.id)+'" data-nom="'+esc(m.nom)+'">Retirer</button></div>':'')+'</li>').join('')
+      || '<li class="empty-state">Personne pour l\'instant.</li>';
+    ul.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{
+      const pin=($('#cpt-pin').value||'').trim();
+      if(!/^\d{6,12}$/.test(pin)){ toast('Tape d\'abord le nouveau code PIN (6 chiffres) dans le champ « Code PIN »','error'); $('#cpt-pin').focus(); return; }
+      try{ await sbEquipe('pin',{id:b.dataset.pin,pin}); toast('Nouveau PIN enregistré ✓','success'); $('#cpt-pin').value=''; }catch(e){ toast(e.message,'error'); }
+    });
+    ul.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+      const ok=await confirmModal('Retirer '+b.dataset.nom+' ?','Il ne pourra plus se connecter. Ce qu\'il a déjà écrit reste dans le journal.'); if(!ok) return;
+      try{ await sbEquipe('retirer',{id:b.dataset.del}); toast(b.dataset.nom+' retiré','success'); renderEquipe(); }catch(e){ toast(e.message,'error'); }
+    });
+  }catch(e){ ul.innerHTML='<li class="empty-state">Équipe indisponible hors-ligne.</li>'; }
+}
+
+$('#lg-go').addEventListener('click',loginGo);
+$('#lg-pin').addEventListener('keydown',e=>{ if(e.key==='Enter') loginGo(); });
+$('#lg-mode').addEventListener('click',()=>setLoginMode(loginMode==='installation'?'connexion':'installation'));
+$('#lg-skip').addEventListener('click',async()=>{ SBS.skip=true; await saveSBS(); hideLogin(); toast('Mode local : tu pourras te connecter dans Réglages'); });
+
 /* ═══════════ INIT ═══════════ */
 (async function init(){
   try{
     db=await openDB();
+    await loadSB();                                    /* v7 : session et état de synchro de l'appareil */
     await loadState();
     await tryRecoverLegacy();
     await loadState();
     await maybeRolloverJournal();                      /* éventuelle bascule de mois */
     renderAccueil();
     syncDot('idle');
+    applyRoleUI();
+    if(SB) runSync(); else if(!SBS.skip) showLogin();
+    setInterval(()=>{ if(document.visibilityState==='visible') runSync(); },30000);
+    window.addEventListener('online',()=>runSync());
+    document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'){ runSync(); checkUpdate(); } });
+    setTimeout(checkUpdate,8000);
   }catch(err){
     console.error(err);
     alert('Erreur init : '+err.message);
@@ -2633,10 +3211,11 @@ async function tryRecoverLegacy(){
 })();
 </script>
 <script>
-/* ── CACHE BUST : désactive le service worker pour garantir la version à jour ── */
+/* ── v7 : service worker réactivé → Folio s'installe comme une app et s'ouvre hors-ligne.
+   La page est toujours prise en ligne d'abord : chaque ouverture avec réseau charge la dernière version. ── */
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then(regs => {
-    regs.forEach(r => r.unregister());
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('./sw.js').catch(function () {});
   });
 }
 </script>
