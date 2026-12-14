@@ -234,7 +234,7 @@
     </svg>
     <div class="brand-txt">
       <h1>Folio</h1>
-      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.0</p>
+      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.1</p>
     </div>
   </div>
   <span class="sync-dot" id="sync-dot" title="Statut"></span>
@@ -681,7 +681,7 @@
     <div class="field"><label>Ton nom</label><input id="lg-nom" autocomplete="username" autocapitalize="words"></div>
     <div class="field"><label>Code PIN</label><input id="lg-pin" type="password" inputmode="numeric" autocomplete="current-password"></div>
     <div id="lg-install" style="display:none">
-      <div class="field"><label>Code d'installation</label><input id="lg-code" inputmode="numeric" autocomplete="off" placeholder="EEG-0000-0000"></div>
+      <div class="field"><label>Code d'installation (les 8 chiffres reçus)</label><input id="lg-code" inputmode="numeric" autocomplete="off"></div>
     </div>
     <button type="button" class="btn btn-primary btn-block" id="lg-go">Se connecter</button>
     <button type="button" class="btn btn-ghost btn-block" id="lg-mode" style="display:none">Première installation (chef)</button>
@@ -698,7 +698,7 @@
 'use strict';
 
 /* ═══════════ CONSTANTES & ÉTAT ═══════════ */
-const APP_VERSION='7.0';
+const APP_VERSION='7.1';
 const DB_NAME='journal-travaux-db';
 const DB_VERSION=6;
 const STORES={
@@ -3088,6 +3088,8 @@ async function loginGo(){
   const nom=$('#lg-nom').value.trim(), pin=$('#lg-pin').value.trim(), err=$('#lg-err');
   err.textContent='';
   if(!nom||!pin){ err.textContent='Indique ton nom et ton code PIN'; return; }
+  if(loginMode==='installation' && $('#lg-code').value.replace(/[^0-9]/g,'').length!==8){ err.textContent='Tape les 8 chiffres du code d\'installation'; $('#lg-code').focus(); return; }
+  if(loginMode==='installation' && !/^\d{6,12}$/.test(pin)){ err.textContent='Le code PIN doit faire au moins 6 chiffres'; return; }
   if(!navigator.onLine){ err.textContent='Pas de réseau : la connexion demande internet (une seule fois)'; return; }
   const btn=$('#lg-go'); btn.disabled=true;
   try{
