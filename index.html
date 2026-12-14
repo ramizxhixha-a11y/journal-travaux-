@@ -228,7 +228,7 @@
     </svg>
     <div class="brand-txt">
       <h1>Folio</h1>
-      <p class="header-sub" id="header-sub">Page après page, ton chantier · v6.3</p>
+      <p class="header-sub" id="header-sub">Page après page, ton chantier · v6.4</p>
     </div>
   </div>
   <span class="sync-dot" id="sync-dot" title="Statut"></span>
@@ -666,7 +666,7 @@
 'use strict';
 
 /* ═══════════ CONSTANTES & ÉTAT ═══════════ */
-const APP_VERSION='6.3';
+const APP_VERSION='6.4';
 const DB_NAME='journal-travaux-db';
 const DB_VERSION=5;
 const STORES={
@@ -861,6 +861,7 @@ async function loadState(){
   const compls=await dbAll(STORES.complements);
   state.complements=compls.map(x=>normCompl(x.value!==undefined?x.value:x)).sort((a,b)=>(a.folio_compl_no||0)-(b.folio_compl_no||0));
   await seedCavellIfEmpty();
+  await fixCavellRefs();
   await seedCavellProjectData();
   await seedCavellBiblio();
   if(typeof loadReps==='function') await loadReps();
@@ -869,13 +870,13 @@ async function loadState(){
 /* Pré-remplissage CHIREC – Édith Cavell : commodité temporaire (la Bibliothèque le généralisera).
    Idempotent : ne s'applique QUE si le projet est vide, ne remplace JAMAIS une saisie, ne touche pas aux folios. */
 const CAVELL_SEED={
-  nom:'Édith Cavel',
+  nom:'Édith Cavell',
   description:'Extension hôpital de jour chirurgical — Lot 3 (HVAC + Sanitaire). Chantier : 37 rue Général Lotz, 1180 Uccle.',
   pouvoir_adjudicateur:'Centre Hospitalier Interrégional Edith Cavell (CHIREC) — Direction des infrastructures',
   administration:'Direction des infrastructures',
   service:'Suivi technique des marchés publics — infrastructures hospitalières',
-  no_dossier:'CHIREC-CAVELL-2026-LOT3', csc_no:'2026-CHIREC-CAVELL-L3',
-  csc_ref:'Cahier spécial des charges CHIREC Cavell Lot 3',
+  no_dossier:'Chirec-2024-004', csc_no:'55820002',
+  csc_ref:'Cahier spécial des charges — Travaux Cavell, Lot 3 (HVAC & Sanitaire) — Sweco Belgium',
   montant_entreprise:'1.250.000,00 EUR HTVA',
   date_adjudication:'2026-04-15', date_approbation:'2026-04-30',
   date_contract_debut:'2026-05-14', date_contract_fin:'2026-12-31',
@@ -896,11 +897,34 @@ async function seedCavellIfEmpty(){
   if(!vide && (p._cavell_seed||0)>=CAVELL_SEED_V) return;
   const merged={...p, ...CAVELL_SEED};
   merged.entrepreneur={...ent, ...CAVELL_SEED.entrepreneur};  /* ent est toujours un objet ici */
-  merged.nom=p.nom||CAVELL_SEED.nom;
+  merged.nom=nomParDefaut(p.nom)?CAVELL_SEED.nom:p.nom;
   merged.journal_no=p.journal_no||1;
   merged._cavell_seed=CAVELL_SEED_V;
   merged.id=p.id; merged.projet_id=p.projet_id||p.id;
   await saveProjet(merged);
+}
+
+/* Nom technique créé quand la base est vide : ce n'est pas un nom de chantier. */
+function nomParDefaut(n){ n=(n||'').trim(); return !n || n==='Projet par défaut' || n==='Édith Cavel'; }
+
+/* ═══ v6.4 — Correctif des références CHIREC Cavell (CSC Chirec-2024-004 / Sweco 55820002) ═══
+   Remplace UNIQUEMENT les anciennes valeurs erronées ou vides ; une saisie personnelle n'est jamais écrasée. */
+const CAVELL_REFS_V=1;
+const CAVELL_REFS_FAUSSES={ no_dossier:['CHIREC-CAVELL-2026-LOT3'], csc_no:['2026-CHIREC-CAVELL-L3'],
+  csc_ref:['Cahier spécial des charges CHIREC Cavell Lot 3'] };
+async function fixCavellRefs(){
+  const p=state.projet; if(!p) return;
+  if((p._cavell_refs_v||0)>=CAVELL_REFS_V) return;
+  const estCavell=(p.id||'main')==='main' && /CHIREC|Cavell/i.test(JSON.stringify([p.pouvoir_adjudicateur,p.description,p.nom,p.no_dossier]));
+  if(estCavell){
+    if(nomParDefaut(p.nom)) p.nom=CAVELL_SEED.nom;
+    Object.keys(CAVELL_REFS_FAUSSES).forEach(k=>{
+      const v=(p[k]||'').trim();
+      if(!v || CAVELL_REFS_FAUSSES[k].includes(v)) p[k]=CAVELL_SEED[k];
+    });
+  }
+  p._cavell_refs_v=CAVELL_REFS_V;
+  await saveProjet(p);
 }
 
 /* ═══ Pré-remplissage données projet CHIREC Cavell depuis les CSC (idempotent) ═══ */
@@ -2286,12 +2310,33 @@ async function importData(data){
     const merged={...cur, ...data.projet, id};
     await dbPut(STORES.projet,{id, value:merged});
   }
-  /* Folios : merge par ID (les existants restent, mêmes IDs sont mis à jour) */
+  /* Folios : merge par ID (les existants restent, mêmes IDs sont mis à jour).
+     v6.4 : un folio SANS id (fichier publié / récupéré) qui existe déjà — même projet, journal, N° et date —
+     met à jour l'existant au lieu de créer un doublon. Réimporter le même fichier est donc sans risque. */
+  const pidDef=state.config.projet_id||'main';
+  const knownF=state.folios.slice(), knownC=state.complements.slice();
   if(Array.isArray(data.folios)){
-    for(const f of data.folios){ const nf=normFolio(f); await putFolio(nf); }
+    for(const f of data.folios){
+      const inc={...f};
+      if(inc.id===undefined||inc.id===null||inc.id===''){
+        const pid=inc.projet_id||pidDef, jn=Number(inc.journal_no)||1, no=Number(inc.folio_no);
+        const twin=knownF.find(x=>(x.projet_id||'main')===pid && (Number(x.journal_no)||1)===jn && Number(x.folio_no)===no && x.date===inc.date);
+        if(twin) inc.id=twin.id;
+      }
+      const nf=normFolio(inc); await putFolio(nf);
+      const i=knownF.findIndex(x=>x.id===nf.id); if(i>=0) knownF[i]=nf; else knownF.push(nf);
+    }
   }
   if(Array.isArray(data.complements)){
-    for(const c of data.complements){ const nc=normCompl(c); await putCompl(nc); }
+    for(const c of data.complements){
+      let nc=normCompl({...c});
+      if(c.id===undefined||c.id===null||c.id===''){
+        const twin=knownC.find(x=>(x.projet_id||'main')===nc.projet_id && Number(x.folio_no_ref)===nc.folio_no_ref);
+        if(twin) nc=normCompl({...twin, sections:{...(twin.sections||{}), ...nc.sections}});
+      }
+      await putCompl(nc);
+      const i=knownC.findIndex(x=>x.id===nc.id); if(i>=0) knownC[i]=nc; else knownC.push(nc);
+    }
   }
 }
 
@@ -2376,10 +2421,10 @@ function buildPublishPayload(journalNo){                     /* journalNo option
     pouvoir_adjudicateur:'Centre Hospitalier Interrégional Edith Cavell (CHIREC) — Direction des infrastructures',
     administration:'Direction des infrastructures',
     service:'Suivi technique des marchés publics — infrastructures hospitalières',
-    no_dossier:'CHIREC-CAVELL-2026-LOT3',
+    no_dossier:'Chirec-2024-004',
     description:'Extension hôpital de jour chirurgical — Lot 3 (HVAC + Sanitaire)',
-    csc_no:'2026-CHIREC-CAVELL-L3',
-    csc_ref:'Cahier spécial des charges CHIREC Cavell Lot 3',
+    csc_no:'55820002',
+    csc_ref:'Cahier spécial des charges — Travaux Cavell, Lot 3 (HVAC & Sanitaire) — Sweco Belgium',
     entrepreneur:'EEG Techniques Spéciales SA',
     adresse:'Z.I., 6 rue des Gerboises - 5100 Naninne',
     telephone:'081/21 27 02',
@@ -2397,7 +2442,7 @@ function buildPublishPayload(journalNo){                     /* journalNo option
     bureau_etude:{nom:'Sweco Belgium'}
   };
   /* Forcer sur le projet actif (pid===main = CHIREC Cavell) */
-  if(!pid||pid==='main') Object.assign(projet, CHIREC_FB);
+  if(!pid||pid==='main'){ Object.assign(projet, CHIREC_FB); if(nomParDefaut(projet.nom)) projet.nom=CAVELL_SEED.nom; }
   const g=v=>projet[v]||'';
   /* Rétrocompatibilité V2.x : build_pdf.py lit les champs à plat AU NIVEAU RACINE du JSON.
      On les expose aussi dans projet:{} pour les versions V3+ du générateur.          */
@@ -2417,16 +2462,44 @@ function buildPublishPayload(journalNo){                     /* journalNo option
     projet:projet, folios:folios.map(publishFolio), complements:publishComplementsFor(folioNos, pid) };
 }
 
+/* Nombre de folios du journal déjà publié sur GitHub : 0 si le fichier n'existe pas, null si illisible. */
+async function remoteFolioCount(base,c){
+  try{
+    const r=await fetch(`${base}?ref=${encodeURIComponent(c.branch)}&_=${Date.now()}`,
+      {headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github.raw'},cache:'no-store'});
+    if(r.status===404) return 0;
+    if(!r.ok) return null;
+    const d=JSON.parse(await r.text());
+    return Array.isArray(d.folios)?d.folios.length:0;
+  }catch(_){ return null; }
+}
 async function publishGitHub(journalNo){
   const c=ghCfg();
   if(!c.owner||!c.repo||!c.token){ toast('Configure GitHub dans Réglages','error'); show('reglages'); return false; }
   const pid=state.config.projet_id||'main';
   const j=journalNo||currentJournalNo();
   const path=`data/${pid}__J${j}.json`;                       /* un fichier de données par journal */
-  const content=btoa(unescape(encodeURIComponent(JSON.stringify(buildPublishPayload(j),null,2))));
+  const payload=buildPublishPayload(j);
+  const content=btoa(unescape(encodeURIComponent(JSON.stringify(payload,null,2))));
   syncDot('dirty'); toast('Publication en cours…');
   try{
     const base=`https://api.github.com/repos/${c.owner}/${c.repo}/contents/${path}`;
+    /* ── VERROU v6.4 : ne jamais remplacer un journal plein sur GitHub par un journal vide ou plus court ── */
+    const localN=(payload.folios||[]).length;
+    const remoteN=await remoteFolioCount(base,c);          /* 0 = absent, null = illisible */
+    if(localN===0 && remoteN!==0){
+      syncDot('idle');
+      await infoModal('Publication bloquée',
+        remoteN===null
+          ? `Cette tablette n'a aucun folio dans le Journal N°${j}, et le journal sur GitHub n'a pas pu être vérifié. Rien n'a été envoyé.`
+          : `Le Journal N°${j} sur GitHub contient ${remoteN} folio(s), cette tablette aucun. Publier les effacerait : rien n'a été envoyé. Pour les remettre sur la tablette : Réglages → Importer ta sauvegarde.`);
+      return false;
+    }
+    if(remoteN && remoteN>localN){
+      const ok=await confirmModal('Attention : folios en moins',
+        `Le Journal N°${j} sur GitHub contient ${remoteN} folio(s), cette tablette ${localN}. Publier effacerait ${remoteN-localN} folio(s) sur GitHub. Continuer quand même ?`);
+      if(!ok){ syncDot('idle'); toast('Publication annulée — rien n\'a été modifié'); return false; }
+    }
     const getSha=async()=>{
       const g=await fetch(`${base}?ref=${encodeURIComponent(c.branch)}&_=${Date.now()}`,{headers:ghHeaders(c.token),cache:'no-store'});
       if(g.status===404) return null;
@@ -2492,6 +2565,16 @@ function confirmModal(title,msg){
     const close=v=>{ $('#modal').classList.remove('open'); res(v); };
     box.querySelector('#m-no').onclick=()=>close(false);
     box.querySelector('#m-yes').onclick=()=>close(true);
+  });
+}
+
+function infoModal(title,msg){
+  return new Promise(res=>{
+    const box=$('#modal-box');
+    box.innerHTML=`<h3>${esc(title)}</h3><p style="color:var(--ink-soft);font-size:14px;margin:0;">${esc(msg)}</p>
+      <div class="modal-actions"><button class="btn btn-primary" id="m-ok">OK</button></div>`;
+    $('#modal').classList.add('open');
+    box.querySelector('#m-ok').onclick=()=>{ $('#modal').classList.remove('open'); res(true); };
   });
 }
 

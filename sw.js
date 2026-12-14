@@ -4,7 +4,7 @@
                           repli sur le cache si hors-ligne.
    - Autres ressources  : cache-first → rapide + dispo hors-ligne.
    Le cache est versionné : à chaque nouvelle version, l'ancien est purgé. */
-const CACHE = 'folio-3.6';
+const CACHE = 'folio-6.4';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
