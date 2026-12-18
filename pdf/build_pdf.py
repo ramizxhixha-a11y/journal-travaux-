@@ -101,6 +101,10 @@ def read_data_from_json(json_path):
         'maitre_oeuvre':            projet_raw.get('maitre_oeuvre', {}) or {},
         'bureau_etude':             projet_raw.get('bureau_etude', {}) or {},
         'adresse_chantier':         projet_raw.get('adresse_chantier', ''),
+        'no_projet':                projet_raw.get('no_projet', '') or '',
+        'resp_nom':                 projet_raw.get('resp_nom', '') or '',
+        'resp_gsm':                 projet_raw.get('resp_gsm', '') or '',
+        'resp_email':               projet_raw.get('resp_email', '') or '',
         'contacts':                 projet_raw.get('contacts', []) or [],
     }
 
@@ -729,12 +733,16 @@ def draw_page_identification(c, p):
     be = p.get('bureau_etude') or {}
     if be.get('nom') or be.get('adresse'):
         y = bloc("Bureau d'étude", [('Nom', be.get('nom','')), ('Adresse', be.get('adresse','')), ('Contact', be.get('contact',''))], y)
-    if p.get('adresse_chantier'):
-        y = bloc("Chantier (adresse d'exécution)", [('Adresse', p.get('adresse_chantier',''))], y)
+    if p.get('adresse_chantier') or p.get('no_projet'):
+        y = bloc("Chantier (adresse d'exécution)", [('N° de projet', p.get('no_projet','')),
+                                                    ('Adresse', p.get('adresse_chantier',''))], y)
+    resp = ' — '.join(x for x in [p.get('resp_nom',''), ('GSM ' + p['resp_gsm']) if p.get('resp_gsm') else '',
+                                  p.get('resp_email','')] if x)
     y = bloc('Entrepreneur (titulaire du marché)', [
         ('Raison sociale', p['entrepreneur']), ('Adresse', p['adresse']),
         ('Téléphone', p['telephone']), ('N° entreprise', p['no_entreprise']),
-        ('Agréation', p['agreation']), ('ONSS', p['onss'])], y)
+        ('Agréation', p['agreation']), ('ONSS', p['onss']),
+        ('Responsable des travaux', resp)], y)
     draw_cachet(c, W - MARGIN_R - 90, H - MARGIN_B - 88, p, scale=0.78)
     c.setFont(F_IT, 7); c.drawString(MARGIN_L, yt(H - MARGIN_B - 5), "Page d'identification — Journal des Travaux")
 

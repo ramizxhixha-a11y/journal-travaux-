@@ -209,7 +209,14 @@
   .lg-err{color:var(--warn);font-weight:600;min-height:18px;margin:10px 0 0;font-size:14px;}
   .modal-overlay{position:fixed;inset:0;background:rgba(20,30,32,.5);display:none;align-items:center;justify-content:center;z-index:70;padding:20px;}
   .modal-overlay.open{display:flex;}
-  .modal{background:#fff;border-radius:18px;padding:22px;max-width:440px;width:100%;}
+  .modal{background:#fff;border-radius:18px;padding:22px;max-width:440px;width:100%;max-height:92vh;overflow-y:auto;}
+  .eq-item{cursor:default;align-items:flex-start;flex-wrap:wrap;}
+  .eq-item .folio-info{flex:1 1 100%;min-width:0;}
+  .eq-item .folio-summary{white-space:normal;overflow:visible;text-overflow:clip;}
+  .eq-item .folio-summary a{color:var(--teal);text-decoration:none;}
+  .eq-grp{list-style:none;margin:14px 0 6px;}
+  .eq-acts{display:flex;gap:6px;flex-wrap:wrap;width:100%;}
+  .modal a.btn{text-decoration:none;justify-content:center;}
   .modal h3{font-size:22px;margin:0 0 12px;}
   .modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;}
 
@@ -234,7 +241,7 @@
     </svg>
     <div class="brand-txt">
       <h1>Folio</h1>
-      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.1</p>
+      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.2</p>
     </div>
   </div>
   <span class="sync-dot" id="sync-dot" title="Statut"></span>
@@ -323,6 +330,14 @@
           <div class="field"><label>ProjetID</label><input name="projet_id" type="text" placeholder="PRJ-CHIREC-CAVELL"></div>
           <div class="field"><label>Statut</label>
             <select name="statut"><option>Actif</option><option>Clôturé</option><option>Archivé</option></select></div>
+        </div>
+        <div class="field"><label>N° de projet</label><input name="no_projet" type="text"></div>
+        <div class="field"><label>Adresse du chantier</label><input name="adresse_chantier" type="text"></div>
+        <p class="subgroup-title">Responsable des travaux</p>
+        <div class="field"><label>Nom</label><input name="resp_nom" type="text"></div>
+        <div class="grid-2">
+          <div class="field"><label>GSM</label><input name="resp_gsm" type="tel"></div>
+          <div class="field"><label>Email</label><input name="resp_email" type="email"></div>
         </div>
       </details>
       <details class="fieldset">
@@ -572,7 +587,7 @@
 
     <details class="fieldset">
       <summary>ℹ À propos</summary>
-      <p style="font-size:14px;">Folio v5.5 — Journal des Travaux, modèle Embuild 9545 F.</p>
+      <p style="font-size:14px;">Folio <span id="apropos-version"></span> — Journal des Travaux, modèle Embuild 9545 F.</p>
       <p class="screen-sub">100 % local (IndexedDB) + publication GitHub explicite. Fonctionne hors-ligne.</p>
     </details>
 
@@ -684,7 +699,7 @@
       <div class="field"><label>Code d'installation (les 8 chiffres reçus)</label><input id="lg-code" inputmode="numeric" autocomplete="off"></div>
     </div>
     <button type="button" class="btn btn-primary btn-block" id="lg-go">Se connecter</button>
-    <button type="button" class="btn btn-ghost btn-block" id="lg-mode" style="display:none">Première installation (chef)</button>
+    <button type="button" class="btn btn-ghost btn-block" id="lg-mode" style="display:none">Première installation (responsable)</button>
     <button type="button" class="btn btn-ghost btn-block" id="lg-skip">Plus tard (sans synchro)</button>
     <p class="lg-err" id="lg-err"></p>
   </div>
@@ -698,7 +713,7 @@
 'use strict';
 
 /* ═══════════ CONSTANTES & ÉTAT ═══════════ */
-const APP_VERSION='7.1';
+const APP_VERSION='7.2';
 const DB_NAME='journal-travaux-db';
 const DB_VERSION=6;
 const STORES={
@@ -750,10 +765,10 @@ function dbClear(store){ return new Promise((res,rej)=>{const r=tx(store,'readwr
 /* ═══════════ HELPERS ═══════════ */
 const $=s=>document.querySelector(s);
 const $$=s=>Array.from(document.querySelectorAll(s));
-const pad=(n,l=4)=>String(n||0).padStart(l,'0');
+const pad=(n,l=4)=>String(Math.max(0,parseInt(n,10)||0)).padStart(l,'0');   /* v7.2 : toujours un nombre (anti-injection) */
 const uid=()=>'f'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function todayISO(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
-function fmtDate(iso){ if(!iso) return '—'; const p=String(iso).split('-'); return p.length===3?`${p[2].slice(0,2)}/${p[1]}/${p[0]}`:iso; }
+function fmtDate(iso){ if(!iso) return '—'; const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso)); return m?`${m[3]}/${m[2]}/${m[1]}`:esc(iso); }   /* v7.2 : jamais de texte brut */
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 function toast(msg,type=''){
@@ -843,7 +858,7 @@ function lastFolioDateInJournal(no){
 }
 async function maybeRolloverJournal(){
   if(!state.projet) return;
-  if(estOuvrier()) return;                                   /* v7 : le N° de journal est géré par le chef */
+  if(nonChef()) return;                                      /* le N° de journal est géré par le responsable */
   const curNo=currentJournalNo();
   const lastDate=lastFolioDateInJournal(curNo);
   if(!lastDate) return;                                      /* journal vide → pas de rotation */
@@ -861,7 +876,7 @@ function listJournals(){
   const cur=currentJournalNo();
   const by={};
   myFolios().forEach(f=>{
-    const j=f.journal_no||1;
+    const j=Number(f.journal_no)||1;
     if(!by[j]) by[j]={no:j,dates:[],count:0};
     by[j].dates.push(f.date); by[j].count++;
   });
@@ -898,6 +913,7 @@ async function loadState(){
   state.folios=folios.map(x=>normFolio(x.value!==undefined?x.value:x)).sort((a,b)=>(a.folio_no||0)-(b.folio_no||0));
   const compls=await dbAll(STORES.complements);
   state.complements=compls.map(x=>normCompl(x.value!==undefined?x.value:x)).sort((a,b)=>(a.folio_compl_no||0)-(b.folio_compl_no||0));
+  await reparerCavellLocal();
   await seedCavellIfEmpty();
   await fixCavellRefs();
   await seedCavellProjectData();
@@ -930,6 +946,7 @@ const CAVELL_SEED={
 const CAVELL_SEED_V=3;   /* v3 : force re-remplissage des données CHIREC (description, administration, service) */
 async function seedCavellIfEmpty(){
   const p=state.projet; if(!p) return;
+  if((p.id||'main')!=='main' || nonChef()) return;          /* v7.2 : ne recopie plus Cavell dans un autre chantier */
   const ent=typeof p.entrepreneur==='object'&&p.entrepreneur?p.entrepreneur:{};
   const vide=!((p.pouvoir_adjudicateur||'').trim() || (ent.nom||'').trim());
   if(!vide && (p._cavell_seed||0)>=CAVELL_SEED_V) return;
@@ -940,6 +957,18 @@ async function seedCavellIfEmpty(){
   merged._cavell_seed=CAVELL_SEED_V;
   merged.id=p.id; merged.projet_id=p.projet_id||p.id;
   await saveProjet(merged);
+}
+
+/* v7.2 — Réparation unique : la bibliothèque Cavell avait été rattachée par erreur à un autre chantier */
+async function reparerCavellLocal(){
+  if(state.config._rep72) return;
+  for(const st of [STORES.biblio_documents, STORES.biblio_extractions]){
+    for(const d of await dbAll(st)){ if(/^(bib|bex)-cav-/.test(String(d.id)) && d.projet_id!=='main'){ d.projet_id='main'; await dbPutRaw(st,d); } }
+  }
+  for(const m of await dbAll(STORES.biblio_projets_meta)){
+    if(m && m.id!=='main' && m.tier1 && /CHIREC|Cavell/i.test(String(m.tier1.pouvoir_adjudicateur||''))) await dbDelRaw(STORES.biblio_projets_meta,m.id);
+  }
+  state.config._rep72=1; await dbPutRaw(STORES.config,{id:'config',value:state.config});
 }
 
 /* Nom technique créé quand la base est vide : ce n'est pas un nom de chantier. */
@@ -969,6 +998,7 @@ async function fixCavellRefs(){
 const CAVELL_DATA_V=1;
 async function seedCavellProjectData(){
   const p=state.projet; if(!p) return;
+  if((p.id||'main')!=='main' || nonChef()) return;
   if((p._cavell_data_v||0)>=CAVELL_DATA_V) return;
 
   /* PLANNING — phases Lot 3 HVAC+SAN (CSC Chirec-2024-004 §III.14) */
@@ -1088,6 +1118,7 @@ async function saveConfig(){ await dbPut(STORES.config,{id:'config',value:state.
 const CAVELL_BIBLIO_V=1;
 async function seedCavellBiblio(){
   const p=state.projet; if(!p) return;
+  if((p.id||'main')!=='main' || nonChef()) return;
   if((p._cavell_biblio_v||0)>=CAVELL_BIBLIO_V) return;
   const pid=p.id||'main';
   const docs=[
@@ -1338,6 +1369,8 @@ function projetToForm(p){
   const ent=p.entrepreneur||{};
   return {
     nom:p.nom||'', description:p.description||'', projet_id:p.projet_id||'', statut:p.statut||'Actif',
+    no_projet:p.no_projet||'', adresse_chantier:p.adresse_chantier||'',
+    resp_nom:p.resp_nom||(nonChef()?'':(state.config.auteur||(SB&&SB.nom)||'')), resp_gsm:p.resp_gsm||'', resp_email:p.resp_email||'',
     pouvoir_adjudicateur:p.pouvoir_adjudicateur||'', no_dossier:p.no_dossier||'', csc_no:p.csc_no||'',
     csc_ref:p.csc_ref||'', journal_no:p.journal_no||1,
     ent_nom:ent.nom||p.entrepreneur_nom||'', ent_adresse:ent.adresse||p.adresse||'',
@@ -1371,7 +1404,7 @@ function renderProjetsScreen(){
       <span class="folio-num" style="min-width:auto;padding:4px 8px;font-size:11px;">${esc(p.id)}</span>
       <div class="folio-info">
         <div class="folio-date">${esc(p.nom||p.id)}</div>
-        <div class="folio-summary">${fCount} folio(s) · ${cCount} compl. · J N°${p.journal_no||1}</div>
+        <div class="folio-summary">${fCount} folio(s) · ${cCount} compl. · J N°${Number(p.journal_no)||1}</div>
       </div>
       <span class="badge ${isCur?'signe':'compl'}">${isCur?'Actif':'—'}</span>
       <div style="display:flex;gap:6px;margin-left:8px;flex-wrap:wrap;">
@@ -1382,11 +1415,13 @@ function renderProjetsScreen(){
   }).join('');
   ul.querySelectorAll('button[data-act="switch"]').forEach(b=>b.onclick=async()=>{ await switchProjet(b.dataset.id); show('accueil'); });
   ul.querySelectorAll('button[data-act="rename"]').forEach(b=>b.onclick=async()=>{
+    if(nonChef()){ toast('Réservé au responsable des travaux','error'); return; }
     const p=getProjetById(b.dataset.id); if(!p) return;
     const nv=prompt('Nouveau nom du chantier :', p.nom||p.id);
     if(nv && nv.trim()){ await renameProjet(p.id, nv.trim()); renderProjetsScreen(); }
   });
   ul.querySelectorAll('button[data-act="del"]').forEach(b=>b.onclick=async()=>{
+    if(nonChef()){ toast('Réservé au responsable des travaux','error'); return; }
     const p=getProjetById(b.dataset.id); if(!p) return;
     const ok=await confirmModal('Supprimer ce chantier ?',
       `« ${p.nom||p.id} » + tous ses folios + ses compléments seront supprimés. Action irréversible.`);
@@ -1398,6 +1433,7 @@ function renderProjetsScreen(){
 $('#btn-switch-projet').addEventListener('click', ()=>show('projets'));
 $('#btn-projets-back').addEventListener('click', ()=>show('accueil'));
 $('#btn-create-projet').addEventListener('click', async ()=>{
+  if(nonChef()){ toast('Réservé au responsable des travaux','error'); return; }
   const nom=$('#new-projet-nom').value.trim();
   const id=$('#new-projet-id').value.trim();
   if(!nom){ toast('Donne un nom au chantier','error'); return; }
@@ -1406,12 +1442,14 @@ $('#btn-create-projet').addEventListener('click', async ()=>{
 });
 
 $('#save-projet').addEventListener('click',async()=>{
-  if(connecte() && estOuvrier()){ toast('Réservé au chef','error'); return; }
+  if(nonChef()){ toast('Réservé au responsable des travaux','error'); return; }
   const d=formRead($('#form-projet'));
   /* Multi-projet : on édite le projet ACTIF (state.projet) — son id reste stable */
   const base=state.projet?{...state.projet}:{};
   if(!base.id) base.id=base.projet_id||'main';
   base.nom=d.nom; base.description=d.description;
+  base.no_projet=d.no_projet; base.adresse_chantier=d.adresse_chantier;
+  base.resp_nom=d.resp_nom; base.resp_gsm=d.resp_gsm; base.resp_email=d.resp_email;
   base.projet_id=d.projet_id||base.id;                     /* champ legacy pour le PDF */
   base.statut=d.statut;
   base.pouvoir_adjudicateur=d.pouvoir_adjudicateur; base.no_dossier=d.no_dossier; base.csc_no=d.csc_no;
@@ -1480,7 +1518,7 @@ function addOuvrier(d={}){
   const div=document.createElement('div'); div.className='ouv-row';
   div.innerHTML=`<input class="o-classe" list="dl-classe" placeholder="Classe" value="${esc(d.classe||'')}">
     <input class="o-metier" list="dl-metier" placeholder="Métier" value="${esc(d.metier||'')}">
-    <input class="o-nb" type="number" min="0" placeholder="0" value="${d.nombre!=null?d.nombre:''}">
+    <input class="o-nb" type="number" min="0" placeholder="0" value="${d.nombre!=null?esc(d.nombre):''}">
     <button type="button" class="row-del">×</button>`;
   w.appendChild(div);
   div.querySelector('.row-del').addEventListener('click',()=>{div.remove();updOuvTotal();});
@@ -1509,9 +1547,11 @@ $('#add-ouvrier').addEventListener('click',()=>addOuvrier());
 
 /* Phase 3·A — folio enrichi : photos jointes, statut visible, horodatage/auteur */
 let curPhotos=[];
+const PHOTO_OK=/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+\/]+={0,2}$/;   /* v7.2 : seule une vraie image passe */
 function renderPhotos(){
   const g=$('#photos-grid'); if(!g) return;
-  g.innerHTML=curPhotos.map((src,i)=>'<div class="photo-thumb"><img src="'+src+'" alt="photo"><button type="button" class="photo-del" data-i="'+i+'">×</button></div>').join('');
+  curPhotos=curPhotos.filter(src=>PHOTO_OK.test(String(src)));
+  g.innerHTML=curPhotos.map((src,i)=>'<div class="photo-thumb"><img src="'+esc(src)+'" alt="photo"><button type="button" class="photo-del" data-i="'+i+'">×</button></div>').join('');
   g.querySelectorAll('.photo-del').forEach(b=>b.addEventListener('click',()=>{ curPhotos.splice(Number(b.dataset.i),1); renderPhotos(); }));
 }
 function compressImage(file, maxPx=1280, quality=0.6){
@@ -1579,7 +1619,7 @@ $('#folio-delete').addEventListener('click',async()=>{
   if(!state.curFolioId){ show('historique'); return; }
   const fd=state.folios.find(x=>String(x.id)===state.curFolioId);
   if(fd && verrouActif(fd)){ await infoModal('Folio signé','Un folio signé ne peut pas être supprimé.'); return; }
-  if(connecte() && estOuvrier()){ toast('Réservé au chef','error'); return; }
+  if(nonChef()){ toast('Réservé au responsable des travaux','error'); return; }
   const ok=await confirmModal('Supprimer ce folio ?','Cette action est irréversible.');
   if(!ok) return;
   await dbDel(STORES.folios,state.curFolioId);
@@ -1709,7 +1749,7 @@ $('#save-complement').addEventListener('click',async()=>{
 $('#compl-back').addEventListener('click',()=>show('historique'));
 $('#compl-delete').addEventListener('click',async()=>{
   if(!state.curComplId){ show('historique'); return; }
-  if(connecte() && estOuvrier()){ toast('Réservé au chef','error'); return; }
+  if(nonChef()){ toast('Réservé au responsable des travaux','error'); return; }
   const ok=await confirmModal('Supprimer ce complément ?','Cette action est irréversible.'); if(!ok) return;
   await dbDel(STORES.complements,state.curComplId); state.curComplId=null; await loadState();
   syncDot('dirty'); toast('Complément supprimé'); show('historique');
@@ -2054,7 +2094,7 @@ function renderPlanRows(){
     d.innerHTML='<input class="p-nom" placeholder="Tâche" value="'+esc(t.nom||'')+'">'
       +'<div class="plan-dates"><input class="p-deb" type="date" value="'+esc(t.debut||'')+'">'
       +'<input class="p-fin" type="date" value="'+esc(t.fin||'')+'">'
-      +'<input class="p-pct" type="number" min="0" max="100" placeholder="%" value="'+(t.pct!=null?t.pct:'')+'" style="width:64px">'
+      +'<input class="p-pct" type="number" min="0" max="100" placeholder="%" value="'+(t.pct!=null?esc(t.pct):'')+'" style="width:64px">'
       +'<button type="button" class="row-del">×</button></div>';
     w.appendChild(d);
     d.querySelector('.row-del').addEventListener('click',()=>{ collectPlan(); planTasks.splice(i,1); renderPlanRows(); renderGantt(); });
@@ -2110,8 +2150,8 @@ function renderMetreRows(){
     d.innerHTML='<div class="metre-line"><input class="m-code" placeholder="Code" value="'+esc(p.code||'')+'">'
       +'<input class="m-des" placeholder="Désignation" value="'+esc(p.designation||'')+'"></div>'
       +'<div class="metre-line2"><input class="m-unite" placeholder="Unité" value="'+esc(p.unite||'')+'">'
-      +'<input class="m-qte" type="number" step="0.01" placeholder="Qté" value="'+(p.qte!=null?p.qte:'')+'">'
-      +'<input class="m-pu" type="number" step="0.01" placeholder="P.U." value="'+(p.pu!=null?p.pu:'')+'">'
+      +'<input class="m-qte" type="number" step="0.01" placeholder="Qté" value="'+(p.qte!=null?esc(p.qte):'')+'">'
+      +'<input class="m-pu" type="number" step="0.01" placeholder="P.U." value="'+(p.pu!=null?esc(p.pu):'')+'">'
       +'<button type="button" class="row-del">×</button></div>';
     w.appendChild(d);
     d.querySelector('.row-del').addEventListener('click',()=>{ collectMetre(); metrePostes.splice(i,1); renderMetreRows(); });
@@ -2261,6 +2301,7 @@ document.addEventListener('click',e=>{
 /* ═══════════ RÉGLAGES ═══════════ */
 function renderReglages(){
   const c=state.config;
+  const av=$('#apropos-version'); if(av) av.textContent='v'+APP_VERSION;
   $('#r-lat').value=c.meteo_lat; $('#r-lon').value=c.meteo_lon; $('#r-meteo-auto').value=c.meteo_auto||'oui';
   $('#r-auteur').value=c.auteur||'';
   $('#r-owner').value=c.gh_owner||''; $('#r-repo').value=c.gh_repo||''; $('#r-branch').value=c.gh_branch||'main'; $('#r-token').value=c.gh_token||'';
@@ -2505,7 +2546,7 @@ function buildPublishPayload(journalNo){                     /* journalNo option
     bureau_etude:{nom:'Sweco Belgium'}
   };
   /* Forcer sur le projet actif (pid===main = CHIREC Cavell) */
-  if(!pid||pid==='main'){ Object.assign(projet, CHIREC_FB); if(nomParDefaut(projet.nom)) projet.nom=CAVELL_SEED.nom; }
+  if(!pid||pid==='main'){ const adr=projet.adresse_chantier; Object.assign(projet, CHIREC_FB); if(adr) projet.adresse_chantier=adr; if(nomParDefaut(projet.nom)) projet.nom=CAVELL_SEED.nom; }
   const g=v=>projet[v]||'';
   /* Rétrocompatibilité V2.x : build_pdf.py lit les champs à plat AU NIVEAU RACINE du JSON.
      On les expose aussi dans projet:{} pour les versions V3+ du générateur.          */
@@ -2705,6 +2746,12 @@ function slugNom(n){
 function connecte(){ return !!SB; }
 function monRole(){ return SB&&SB.role||null; }
 function estOuvrier(){ return monRole()==='ouvrier'; }
+function estChef(){ return monRole()==='chef'; }
+function estSousTraitant(){ return monRole()==='sous_traitant'; }
+function nonChef(){ return connecte() && !estChef(); }          /* connecté, mais pas responsable des travaux */
+const ROLE_LIB={chef:'Responsable des travaux', ouvrier:'Ouvrier', sous_traitant:'Sous-traitant'};
+function roleLib(r){ return ROLE_LIB[r]||'Ouvrier'; }
+function repStore(store){ return !!SYNC_TABLES[store] && SYNC_TABLES[store].table==='repertoires'; }
 function estSigne(f){ return !!f && (STATUTS_FERMES.includes(f.statut) || f.signature_entrepreneur==='Signé' || f.signature_prepose==='Signé'); }
 function verrouActif(f){ return connecte() && estSigne(f); }
 async function loadSB(){
@@ -2777,7 +2824,8 @@ async function sbLogout(silencieux){
 function skey(store,id){ return store+'|'+id; }
 async function outboxAdd(store,id,op){
   if(!SYNC_TABLES[store] || id===undefined || id===null || id==='') return;
-  if(store==='projet' && estOuvrier()) return;                /* le chantier n'est modifiable que par le chef */
+  if(store==='projet' && nonChef()) return;                   /* le chantier n'est modifiable que par le responsable */
+  if(repStore(store) && estSousTraitant()) return;            /* un sous-traitant lit les répertoires sans les modifier */
   await dbPutRaw(STORES.sync_outbox,{id:skey(store,id), store, rid:String(id), op, t:Date.now()+Math.random()});
   scheduleSync();
 }
@@ -2790,7 +2838,7 @@ function fromData(store,id,data){
 }
 async function marquerToutLocal(){                              /* 1re synchro de l'appareil : tout ce qui n'a jamais été envoyé part */
   for(const store of Object.keys(SYNC_TABLES)){
-    if(store==='projet' && estOuvrier()) continue;
+    if((store==='projet' && nonChef()) || (repStore(store) && estSousTraitant())) continue;
     const recs=await dbAll(store);
     for(const r of recs){
       const k=skey(store,r.id);
@@ -2902,6 +2950,22 @@ async function relireUn(store,rid){
   return null;
 }
 
+async function purgerHorsChantiers(){
+  const ok=new Set(((await sbRest('GET','projets?select=id&supprime=eq.false'))||[]).map(r=>String(r.id)));
+  if(!ok.size) return 0;                                       /* prudence : jamais de purge sur une réponse vide */
+  let n=0;
+  for(const store of ['projet','folios','complements']){
+    for(const r of await dbAll(store)){
+      const v=r.value!==undefined?r.value:r;
+      const pid=store==='projet'?String(r.id):String((v&&v.projet_id)||'main');
+      if(ok.has(pid)) continue;
+      await dbDelRaw(store,r.id); await dbDelRaw(STORES.sync_meta,skey(store,r.id)); await dbDelRaw(STORES.sync_outbox,skey(store,r.id)); n++;
+    }
+  }
+  if(!ok.has(String(state.config.projet_id))){ state.config.projet_id=[...ok][0]; await saveConfig(); }
+  return n;
+}
+
 /* ── Envoi ── */
 async function sbPush(){
   const obs=(await dbAll(STORES.sync_outbox)).sort((a,b)=>a.t-b.t);
@@ -2910,7 +2974,8 @@ async function sbPush(){
   for(const ob of obs){
     const conf=SYNC_TABLES[ob.store];
     if(!conf){ await dbDelRaw(STORES.sync_outbox,ob.id); continue; }
-    if(ob.store==='projet' && estOuvrier()){ await dbDelRaw(STORES.sync_outbox,ob.id); await relireUn(ob.store,ob.rid); continue; }
+    if(ob.store==='projet' && nonChef()){ await dbDelRaw(STORES.sync_outbox,ob.id); await relireUn(ob.store,ob.rid); continue; }
+    if(repStore(ob.store) && estSousTraitant()){ await dbDelRaw(STORES.sync_outbox,ob.id); continue; }
     const meta=await dbGet(STORES.sync_meta,ob.id);
     const flt=filtre(conf,ob.store,ob.rid);
     let loc=null;
@@ -2983,7 +3048,7 @@ async function refusServeur(ob,loc,e){
     const corr={...locData, statut:STATUTS_FERMES.includes(s.statut)?s.statut:(STATUTS_FERMES.includes(locData.statut)?'À signer':locData.statut),
       signature_prepose:s.signature_prepose||'', signature_entrepreneur:s.signature_entrepreneur||''};
     await dbPutRaw(ob.store,fromData(ob.store,ob.rid,corr));
-    toast('Seul le chef peut signer — ton folio est envoyé « À signer »','error');
+    toast('Seul le responsable des travaux peut signer — ton folio est envoyé « À signer »','error');
     return;                                                               /* l'envoi reste en file, il repartira corrigé */
   }
   await dbDelRaw(STORES.sync_outbox,ob.id);
@@ -2994,9 +3059,11 @@ async function refusServeur(ob,loc,e){
   }else if(/COMPLEMENT_SIGNE/.test(msg)){
     toast('Complément d\'un folio signé : on peut ajouter du texte, pas modifier l\'existant','error');
   }else if(/SUPPRESSION/.test(msg)){
-    toast('Suppression refusée — réservée au chef (et impossible sur un folio signé)','error');
+    toast('Suppression refusée — réservée au responsable des travaux (et impossible sur un folio signé)','error');
+  }else if(/DONNEES_INVALIDES/.test(msg)){
+    toast('Donnée refusée par le serveur (format invalide) — modification annulée','error');
   }else{
-    toast('Réservé au chef — modification annulée','error');
+    toast('Réservé au responsable des travaux — modification annulée','error');
   }
   if(!row && ob.op==='put'){ /* jamais arrivé sur le serveur : on le laisse sur l'appareil */ }
 }
@@ -3027,6 +3094,7 @@ async function runSync(manuel){
   try{
     if(!Object.keys(SBS.cursors||{}).length) await marquerToutLocal();
     let ch=await sbPull();
+    if(estSousTraitant()) ch+=await purgerHorsChantiers();
     const env=await sbPush();
     if(env) ch+=await sbPull();
     SBS.last=new Date().toISOString(); await saveSBS();
@@ -3078,10 +3146,10 @@ function hideLogin(){ const o=$('#login-overlay'); if(o) o.classList.remove('ope
 function setLoginMode(m){
   loginMode=m;
   $('#lg-install').style.display=m==='installation'?'':'none';
-  $('#lg-go').textContent=m==='installation'?'Créer le compte chef':'Se connecter';
-  $('#lg-mode').textContent=m==='installation'?'J\'ai déjà un compte':'Première installation (chef)';
+  $('#lg-go').textContent=m==='installation'?'Créer le compte du responsable':'Se connecter';
+  $('#lg-mode').textContent=m==='installation'?'J\'ai déjà un compte':'Première installation (responsable)';
   $('#lg-intro').textContent=m==='installation'
-    ? 'Première fois : choisis ton nom et un code PIN d\'au moins 6 chiffres. Ce sera le compte chef.'
+    ? 'Première fois : choisis ton nom et un code PIN d\'au moins 6 chiffres. Ce sera le compte du responsable des travaux.'
     : 'Connecte-toi pour partager le journal avec ton équipe.';
 }
 async function loginGo(){
@@ -3106,7 +3174,7 @@ async function loginGo(){
 
 /* ── Rôles dans l'interface (la base fait foi, ceci évite les mauvaises surprises) ── */
 function applyRoleUI(){
-  const ouv=estOuvrier();
+  const ouv=nonChef();
   const fp=$('#form-projet');
   if(fp){ fp.querySelectorAll('input,select,textarea').forEach(el=>{ el.disabled=ouv; }); }
   const sp=$('#save-projet'); if(sp) sp.disabled=ouv;
@@ -3117,7 +3185,7 @@ function applyFolioLock(f){
   form.querySelectorAll('input,select,textarea').forEach(el=>{ el.disabled=lock; });
   ['#add-ouvrier','#add-photo','#btn-meteo','#save-folio','#save-folio-draft','#folio-delete'].forEach(s=>{ const b=$(s); if(b) b.disabled=lock; });
   form.querySelectorAll('.row-del,.photo-del').forEach(b=>{ b.disabled=lock; });
-  if(!lock && estOuvrier()){
+  if(!lock && nonChef()){
     form.querySelectorAll('[name="signature_prepose"],[name="signature_entrepreneur"]').forEach(el=>{ el.disabled=true; });
     form.querySelectorAll('[name="statut"] option').forEach(o=>{ o.disabled=STATUTS_FERMES.includes(o.value||o.textContent); });
   }else{
@@ -3127,7 +3195,74 @@ function applyFolioLock(f){
   if(h && lock) h.textContent='🔒 Signé — lecture seule. Pour corriger : complément.';
 }
 
-/* ── Réglages : compte & équipe ── */
+/* ── Réglages : compte & équipe (v7.2 : responsable des travaux, fiches complètes, sous-traitants) ── */
+const FOLIO_URL='https://ramizxhixha-a11y.github.io/journal-travaux-/';
+let EQUIPE=[];
+function nomChantier(id){ const p=getProjetById(id); return p?(p.nom||p.id):id; }
+function chantiersHTML(sel,name){
+  if(!state.projets.length) return '<p class="screen-sub">Aucun chantier.</p>';
+  return state.projets.map(p=>'<label class="biblio-field"><input type="checkbox" name="'+esc(name)+'" value="'+esc(p.id)+'"'+(sel.includes(p.id)?' checked':'')+'>'
+    +'<span><div class="biblio-field-l">'+esc(p.nom||p.id)+'</div><div class="biblio-field-v">'+esc(p.id)+'</div></span></label>').join('');
+}
+function ficheHTML(px,f,role,avecType){
+  f=f||{}; const st=role==='sous_traitant', chef=role==='chef';
+  const lblNom=st?'Nom du sous-traitant':(chef?'Ton nom':'Nom de l\'ouvrier');
+  return (avecType?'<div class="field"><label>Type de compte</label><select id="'+px+'-type">'
+      +'<option value="ouvrier"'+(st?'':' selected')+'>Ouvrier EEG</option><option value="sous_traitant"'+(st?' selected':'')+'>Sous-traitant</option></select></div>':'')
+    +'<div class="grid-2"><div class="field"><label id="'+px+'-nom-lbl">'+lblNom+'</label><input id="'+px+'-nom" autocomplete="off" value="'+esc(f.nom||'')+'"></div>'
+    +'<div class="field"><label>'+(f.id?'Nouveau PIN (vide = inchangé)':'Code PIN (6 chiffres)')+'</label><input id="'+px+'-pin" inputmode="numeric" autocomplete="off"></div></div>'
+    +'<div class="grid-2"><div class="field"><label>GSM</label><input id="'+px+'-gsm" type="tel" inputmode="tel" autocomplete="off" value="'+esc(f.gsm||'')+'"></div>'
+    +'<div class="field"><label>Email</label><input id="'+px+'-email" type="email" autocomplete="off" value="'+esc(f.email||'')+'"></div></div>'
+    +(chef?'':'<div class="grid-2"><div class="field"><label>Classe</label><input id="'+px+'-classe" list="dl-classe" autocomplete="off" value="'+esc(f.classe||'')+'"></div>'
+      +'<div class="field"><label>Métier</label><input id="'+px+'-metier" list="dl-metier" autocomplete="off" value="'+esc(f.metier||'')+'"></div></div>'
+      +'<div id="'+px+'-st" style="display:'+(st?'':'none')+'">'
+      +'<div class="field"><label>Entreprise (sous-traitant)</label><input id="'+px+'-ent" autocomplete="off" value="'+esc(f.entreprise||'')+'"></div>'
+      +'<p class="subgroup-title">Chantiers autorisés</p>'+chantiersHTML(f.chantiers||[],px+'-ch')+'</div>');
+}
+function lireFiche(root,px,roleFixe){
+  const g=id=>{ const el=root.querySelector('#'+px+'-'+id); return el?el.value.trim():''; };
+  const t=root.querySelector('#'+px+'-type');
+  const role=roleFixe||(t&&t.value==='sous_traitant'?'sous_traitant':'ouvrier');
+  return { role, nom:g('nom'), pin:g('pin'), gsm:g('gsm'), email:g('email'), classe:g('classe'), metier:g('metier'),
+    entreprise:role==='sous_traitant'?g('ent'):'',
+    chantiers:role==='sous_traitant'?[...root.querySelectorAll('input[name="'+px+'-ch"]:checked')].map(i=>i.value):[] };
+}
+function verifFiche(fi,pinRequis){
+  if(!fi.nom || fi.nom.length<2) return 'Indique le nom';
+  if((pinRequis||fi.pin) && !/^\d{6,12}$/.test(fi.pin)) return 'Le code PIN doit faire de 6 à 12 chiffres';
+  if(fi.gsm && !/^[0-9+()./\s-]{6,30}$/.test(fi.gsm)) return 'GSM invalide (chiffres, espaces, + . / - uniquement)';
+  if(fi.email && !/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(fi.email)) return 'Adresse email invalide';
+  if(fi.role==='sous_traitant' && !fi.chantiers.length) return 'Coche au moins un chantier pour le sous-traitant';
+  return '';
+}
+function lierType(root,px,onChange){
+  const t=root.querySelector('#'+px+'-type'); if(!t) return;
+  t.addEventListener('change',()=>{
+    const st=t.value==='sous_traitant';
+    const z=root.querySelector('#'+px+'-st'); if(z) z.style.display=st?'':'none';
+    const l=root.querySelector('#'+px+'-nom-lbl'); if(l) l.textContent=st?'Nom du sous-traitant':'Nom de l\'ouvrier';
+    if(onChange) onChange(st);
+  });
+}
+function telIntl(g){
+  let d=String(g||'').replace(/[^\d+]/g,'');
+  if(d.startsWith('+')) d=d.slice(1); else if(d.startsWith('00')) d=d.slice(2); else if(d.startsWith('0')) d='32'+d.slice(1);
+  return d.replace(/\D/g,'');
+}
+function partagerAcces(nom,pin,fi){
+  const msg='Folio — journal des travaux EEG\nLien : '+FOLIO_URL+'\nTon nom : '+nom+'\nTon code PIN : '+pin
+    +'\n\nOuvre le lien dans Chrome, puis menu ⋮ → « Ajouter à l\'écran d\'accueil ».';
+  const tel=telIntl(fi.gsm), box=$('#modal-box'), liens=[];
+  if(tel) liens.push('<a class="btn btn-secondary btn-block" href="sms:+'+tel+'?body='+encodeURIComponent(msg)+'">📱 Envoyer par SMS</a>');
+  liens.push('<a class="btn btn-secondary btn-block" target="_blank" rel="noopener" href="https://wa.me/'+tel+'?text='+encodeURIComponent(msg)+'">💬 Envoyer par WhatsApp</a>');
+  if(fi.email) liens.push('<a class="btn btn-secondary btn-block" href="mailto:'+encodeURIComponent(fi.email).replace(/%40/g,'@')+'?subject='+encodeURIComponent('Ton accès à Folio')+'&body='+encodeURIComponent(msg)+'">✉️ Envoyer par email</a>');
+  box.innerHTML='<h3>'+esc(nom)+' ajouté ✓</h3><p class="screen-sub">Envoie-lui son accès (lien, nom et code PIN) :</p>'
+    +'<div style="display:grid;gap:8px;">'+liens.join('')+'<button type="button" class="btn btn-ghost btn-block" id="m-copy">📋 Copier le message</button></div>'
+    +'<div class="modal-actions"><button class="btn btn-primary" id="m-ok">Terminé</button></div>';
+  $('#modal').classList.add('open');
+  box.querySelector('#m-copy').onclick=async()=>{ try{ await navigator.clipboard.writeText(msg); toast('Message copié ✓','success'); }catch(_){ toast('Copie impossible — utilise SMS ou WhatsApp','error'); } };
+  box.querySelector('#m-ok').onclick=()=>$('#modal').classList.remove('open');
+}
 async function renderCompte(){
   const z=$('#compte-zone'); if(!z) return;
   if(!SB){
@@ -3138,48 +3273,104 @@ async function renderCompte(){
   }
   const last=SBS.last?new Date(SBS.last):null;
   const lastTxt=last?last.toLocaleString('fr-BE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'jamais';
-  let html='<p class="screen-sub"><strong>'+esc(SB.nom)+'</strong> · '+(SB.role==='chef'?'Chef':'Ouvrier')+' · dernière synchro : '+esc(lastTxt)+'</p>'
+  let html='<p class="screen-sub"><strong>'+esc(SB.nom)+'</strong> · '+esc(roleLib(SB.role))+' · dernière synchro : '+esc(lastTxt)+'</p>'
     +'<div class="grid-2" style="margin-bottom:10px;"><button type="button" class="btn btn-secondary" id="cpt-sync">Synchroniser</button>'
     +'<button type="button" class="btn btn-ghost" id="cpt-out">Se déconnecter</button></div>';
-  if(SB.role==='chef'){
+  if(estChef()){
     html+='<h3 class="section-title" style="margin-top:6px;">Équipe</h3><ul class="folio-list" id="cpt-equipe"><li class="empty-state">Chargement…</li></ul>'
-      +'<div class="grid-2" style="margin-top:10px;"><div class="field"><label>Nom de l\'ouvrier</label><input id="cpt-nom" autocomplete="off"></div>'
-      +'<div class="field"><label>Code PIN (6 chiffres)</label><input id="cpt-pin" inputmode="numeric" autocomplete="off"></div></div>'
+      +'<p class="subgroup-title">Ajouter un compte</p>'+ficheHTML('cpt',{},'ouvrier',true)
       +'<button type="button" class="btn btn-primary btn-block" id="cpt-add">＋ Ajouter l\'ouvrier</button>'
-      +'<p class="screen-sub" style="margin-top:8px;">Donne-lui le lien de Folio, son nom et son code PIN. Il pourra remplir les folios non signés ; seul toi peux signer.</p>';
+      +'<p class="screen-sub" id="cpt-aide" style="margin-top:8px;"></p>';
   }
   z.innerHTML=html;
   $('#cpt-sync').onclick=()=>runSync(true);
   $('#cpt-out').onclick=async()=>{ const ok=await confirmModal('Se déconnecter ?','Les données restent sur cet appareil. La synchro reprendra à la prochaine connexion.'); if(!ok) return; await sbLogout(); applyRoleUI(); renderCompte(); };
-  if(SB.role==='chef'){
+  if(estChef()){
+    const AIDE_OUV='Donne-lui le lien de Folio, son nom et son code PIN. Il pourra remplir les folios non signés ; toi seul signes.';
+    const AIDE_ST='Il ne verra et ne remplira que les chantiers cochés (folios non signés) ; toi seul signes.';
+    $('#cpt-aide').textContent=AIDE_OUV;
+    lierType(z,'cpt',st=>{
+      $('#cpt-add').textContent=st?'＋ Ajouter le sous-traitant':'＋ Ajouter l\'ouvrier';
+      $('#cpt-aide').textContent=st?AIDE_ST:AIDE_OUV;
+    });
     $('#cpt-add').onclick=async()=>{
-      const nom=$('#cpt-nom').value.trim(), pin=$('#cpt-pin').value.trim();
-      if(!nom||!pin){ toast('Indique le nom et le code PIN','error'); return; }
-      try{ await sbEquipe('ajouter',{nom,pin}); toast(nom+' ajouté ✓ — identifiant : '+nom+', PIN : '+pin,'success'); $('#cpt-nom').value=''; $('#cpt-pin').value=''; renderEquipe(); }
-      catch(e){ toast(e.message,'error'); }
+      const fi=lireFiche(z,'cpt');
+      const err=verifFiche(fi,true); if(err){ toast(err,'error'); return; }
+      const btn=$('#cpt-add'); btn.disabled=true;
+      try{
+        if(fi.role==='sous_traitant') await runSync();            /* le chantier coché doit déjà être sur le serveur */
+        const r=await sbEquipe('ajouter',fi);
+        if(fi.role==='ouvrier' && (fi.classe||fi.metier)) harvestOuvriers([{classe:fi.classe, metier:fi.metier}]).catch(()=>{});
+        ['nom','pin','gsm','email','classe','metier','ent'].forEach(x=>{ const el=$('#cpt-'+x); if(el) el.value=''; });
+        z.querySelectorAll('input[name="cpt-ch"]').forEach(i=>{ i.checked=false; });
+        renderEquipe();
+        partagerAcces((r.profil&&r.profil.nom)||fi.nom, fi.pin, fi);
+      }catch(e){ toast(e.message,'error'); }
+      finally{ btn.disabled=false; }
     };
     renderEquipe();
   }
 }
+function membreHTML(m){
+  const l1=[m.role==='sous_traitant'?(m.entreprise||'Sous-traitant'):roleLib(m.role), m.classe, m.metier].filter(Boolean).map(esc).join(' · ');
+  const tel=telIntl(m.gsm);
+  const l2=[m.gsm?'<a href="tel:+'+tel+'">📱 '+esc(m.gsm)+'</a>':'', m.email?'<a href="mailto:'+encodeURIComponent(m.email).replace(/%40/g,'@')+'">✉️ '+esc(m.email)+'</a>':''].filter(Boolean).join(' · ');
+  const l3=m.role==='sous_traitant'?'Chantiers : '+(((m.chantiers)||[]).map(id=>esc(nomChantier(id))).join(', ')||'aucun'):'';
+  return '<li class="folio-item eq-item"><div class="folio-info"><div class="folio-date">'+esc(m.nom)+'</div>'
+    +'<div class="folio-summary">'+l1+'</div>'
+    +(l2?'<div class="folio-summary">'+l2+'</div>':'')
+    +(l3?'<div class="folio-summary">'+l3+'</div>':'')
+    +'</div><div class="eq-acts">'
+    +'<button class="btn btn-ghost btn-compact" data-edit="'+esc(m.id)+'">Modifier</button>'
+    +(m.role!=='chef'?'<button class="btn btn-ghost btn-compact" data-pin="'+esc(m.id)+'">PIN</button>'
+      +'<button class="btn btn-ghost btn-compact" data-del="'+esc(m.id)+'">Retirer</button>':'')
+    +'</div></li>';
+}
 async function renderEquipe(){
   const ul=$('#cpt-equipe'); if(!ul) return;
   try{
-    const membres=await sbRest('GET','profils?select=id,nom,role&order=role.asc,nom.asc')||[];
-    ul.innerHTML=membres.map(m=>'<li class="folio-item"><div class="folio-info"><div class="folio-date">'+esc(m.nom)+'</div>'
-      +'<div class="folio-summary">'+(m.role==='chef'?'Chef':'Ouvrier')+'</div></div>'
-      +(m.role==='ouvrier'?'<div style="display:flex;gap:6px;"><button class="btn btn-ghost btn-compact" data-pin="'+esc(m.id)+'">PIN</button>'
-        +'<button class="btn btn-ghost btn-compact" data-del="'+esc(m.id)+'" data-nom="'+esc(m.nom)+'">Retirer</button></div>':'')+'</li>').join('')
+    const r=await sbEquipe('liste'); EQUIPE=r.membres||[];
+    const grp=[['chef','Responsable des travaux'],['ouvrier','Ouvriers EEG'],['sous_traitant','Sous-traitants']];
+    ul.innerHTML=grp.map(([role,titre])=>{ const l=EQUIPE.filter(m=>m.role===role);
+      return l.length?'<li class="eq-grp subgroup-title">'+titre+' ('+l.length+')</li>'+l.map(membreHTML).join(''):''; }).join('')
       || '<li class="empty-state">Personne pour l\'instant.</li>';
+    const parId=id=>EQUIPE.find(m=>m.id===id);
+    ul.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{ const m=parId(b.dataset.edit); if(m) modifierMembre(m); });
     ul.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{
       const pin=($('#cpt-pin').value||'').trim();
       if(!/^\d{6,12}$/.test(pin)){ toast('Tape d\'abord le nouveau code PIN (6 chiffres) dans le champ « Code PIN »','error'); $('#cpt-pin').focus(); return; }
       try{ await sbEquipe('pin',{id:b.dataset.pin,pin}); toast('Nouveau PIN enregistré ✓','success'); $('#cpt-pin').value=''; }catch(e){ toast(e.message,'error'); }
     });
     ul.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
-      const ok=await confirmModal('Retirer '+b.dataset.nom+' ?','Il ne pourra plus se connecter. Ce qu\'il a déjà écrit reste dans le journal.'); if(!ok) return;
-      try{ await sbEquipe('retirer',{id:b.dataset.del}); toast(b.dataset.nom+' retiré','success'); renderEquipe(); }catch(e){ toast(e.message,'error'); }
+      const m=parId(b.dataset.del); if(!m) return;
+      const ok=await confirmModal('Retirer '+m.nom+' ?','Il ne pourra plus se connecter. Ce qu\'il a déjà écrit reste dans le journal.'); if(!ok) return;
+      try{ await sbEquipe('retirer',{id:m.id}); toast(m.nom+' retiré','success'); renderEquipe(); }catch(e){ toast(e.message,'error'); }
     });
-  }catch(e){ ul.innerHTML='<li class="empty-state">Équipe indisponible hors-ligne.</li>'; }
+  }catch(e){ ul.innerHTML='<li class="empty-state">'+(navigator.onLine?'Équipe indisponible : '+esc(e.message):'Équipe indisponible hors-ligne.')+'</li>'; }
+}
+function modifierMembre(m){
+  const chef=m.role==='chef', box=$('#modal-box');
+  box.innerHTML='<h3>Modifier — '+esc(m.nom)+'</h3>'+ficheHTML('ed',m,m.role,!chef)
+    +'<div class="modal-actions"><button class="btn btn-ghost" id="m-no">Annuler</button><button class="btn btn-primary" id="m-yes">Enregistrer</button></div>';
+  $('#modal').classList.add('open');
+  lierType(box,'ed');
+  box.querySelector('#m-no').onclick=()=>$('#modal').classList.remove('open');
+  box.querySelector('#m-yes').onclick=async()=>{
+    const fi=lireFiche(box,'ed',chef?'chef':null);
+    const err=verifFiche(fi,false); if(err){ toast(err,'error'); return; }
+    const btn=box.querySelector('#m-yes'); btn.disabled=true;
+    try{
+      if(fi.role==='sous_traitant') await runSync();
+      const r=await sbEquipe('modifier',{id:m.id,...fi});
+      if(fi.pin) await sbEquipe('pin',{id:m.id,pin:fi.pin});
+      $('#modal').classList.remove('open');
+      const nv=(r.profil&&r.profil.nom)||fi.nom;
+      if(m.id===SB.user_id && nv!==SB.nom){ SB.nom=nv; await saveSB(); }
+      toast(nv!==m.nom?'Enregistré ✓ — connexion désormais avec le nom « '+nv+' »':'Enregistré ✓','success');
+      renderCompte();
+    }catch(e){ toast(e.message,'error'); }
+    finally{ btn.disabled=false; }
+  };
 }
 
 $('#lg-go').addEventListener('click',loginGo);
