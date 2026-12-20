@@ -217,6 +217,13 @@
   .eq-grp{list-style:none;margin:14px 0 6px;}
   .eq-acts{display:flex;gap:6px;flex-wrap:wrap;width:100%;}
   .modal a.btn{text-decoration:none;justify-content:center;}
+  .folio-redac{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-6px 0 14px;font-size:13px;color:var(--ink-soft);}
+  .folio-redac:empty{display:none;}
+  .histo-l{border-top:1px solid #e6dfd2;padding:8px 0;font-size:13px;}
+  .histo-c{font-size:12px;color:var(--ink-soft);margin-top:2px;word-break:break-word;}
+  .histo-c s{opacity:.7;}
+  .rap-liste{list-style:none;padding:0;margin:4px 0 0;font-size:12px;}
+  .rap-liste li{padding:4px 0;border-top:1px solid #eee;}
   .modal h3{font-size:22px;margin:0 0 12px;}
   .modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;}
 
@@ -241,7 +248,7 @@
     </svg>
     <div class="brand-txt">
       <h1>Folio</h1>
-      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.2</p>
+      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.3</p>
     </div>
   </div>
   <span class="sync-dot" id="sync-dot" title="Statut"></span>
@@ -339,6 +346,14 @@
           <div class="field"><label>GSM</label><input name="resp_gsm" type="tel"></div>
           <div class="field"><label>Email</label><input name="resp_email" type="email"></div>
         </div>
+        <p class="subgroup-title">Rédaction du journal</p>
+        <div class="field"><label>Chef d'équipe (remplit le journal chaque jour)</label><select name="chef_equipe_id"><option value="">Moi (responsable des travaux)</option></select></div>
+        <div class="field"><label>Remplaçant aujourd'hui</label><select name="remplacant_jour"><option value="">— personne —</option></select></div>
+        <div class="grid-2">
+          <div class="field"><label>Rappel email du matin</label><input name="rappel_matin" type="time"></div>
+          <div class="field"><label>Rappel de fin de journée</label><input name="rappel_soir" type="time"></div>
+        </div>
+        <div class="field"><label>Rappels par email</label><select name="rappel_actif"><option value="oui">Oui</option><option value="non">Non</option></select></div>
       </details>
       <details class="fieldset">
         <summary><span class="num">②</span> Marché</summary>
@@ -417,6 +432,7 @@
       <button class="btn-icon" id="folio-delete" title="Supprimer">🗑</button>
     </div>
     <div class="folio-meta"><span id="folio-statut-pill" class="statut-pill">brouillon</span><span id="folio-horo" class="folio-horo"></span></div>
+    <div id="folio-redac" class="folio-redac"></div>
     <form id="form-folio" autocomplete="off">
       <details class="fieldset" open>
         <summary><span class="num">①</span> Informations générales</summary>
@@ -478,6 +494,7 @@
       <div class="sticky-actions">
         <button type="button" class="btn btn-ghost" id="save-folio-draft">Brouillon</button>
         <button type="button" class="btn btn-primary" id="save-folio">Sauvegarder</button>
+        <button type="button" class="btn btn-secondary" id="folio-visa" style="display:none">✍️ Signer ma saisie</button>
       </div>
     </form>
   </section>
@@ -713,7 +730,7 @@
 'use strict';
 
 /* ═══════════ CONSTANTES & ÉTAT ═══════════ */
-const APP_VERSION='7.2';
+const APP_VERSION='7.3';
 const DB_NAME='journal-travaux-db';
 const DB_VERSION=6;
 const STORES={
@@ -1077,7 +1094,7 @@ async function seedCavellProjectData(){
       {designation:'Adoucisseur d\'eau',                     marque:'(à soumettre DT)',     ref:'AD'},
       {designation:'Préparateur ECS',                        marque:'(à soumettre DT)',     ref:'PECS'}
     ];
-    for(const m of mat) await dbPut(STORES.rep_materiel,{...m,id:'rm-cavell-'+m.ref});
+    for(const m of mat) await dbPut(STORES.rep_materiel,{...m,id:'rm-cavell-'+m.ref,projet_id:'main'});
   }
 
   const rx=await dbAll(STORES.rep_materiaux);
@@ -1092,7 +1109,7 @@ async function seedCavellProjectData(){
       {designation:'Calorifuge mousse synthétique (anti-cond.)',unite:'m',fournisseur:''},
       {designation:'Manchette anti-vibratile',               unite:'pce',fournisseur:''}
     ];
-    for(let i=0;i<maty.length;i++) await dbPut(STORES.rep_materiaux,{...maty[i],id:'rx-cavell-'+i});
+    for(let i=0;i<maty.length;i++) await dbPut(STORES.rep_materiaux,{...maty[i],id:'rx-cavell-'+i,projet_id:'main'});
   }
 
   const rv=await dbAll(STORES.rep_visiteurs);
@@ -1105,7 +1122,7 @@ async function seedCavellProjectData(){
       {nom:'Coordinateur sécurité-santé',   societe:'(à désigner)',     fonction:'Sécurité chantier'},
       {nom:'Entreprise générale Lot 1',     societe:'(à désigner)',     fonction:'Coordinateur planning'}
     ];
-    for(let i=0;i<vis.length;i++) await dbPut(STORES.rep_visiteurs,{...vis[i],id:'rv-cavell-'+i});
+    for(let i=0;i<vis.length;i++) await dbPut(STORES.rep_visiteurs,{...vis[i],id:'rv-cavell-'+i,projet_id:'main'});
   }
 
   if(typeof loadReps==='function') await loadReps();
@@ -1247,6 +1264,7 @@ async function switchProjet(id){
   const p=getProjetById(id); if(!p) return;
   state.config.projet_id=id; state.projet=p;
   await saveConfig();
+  await loadReps(); buildOuvrierSuggestions(); buildCaseRepPickers();      /* v7.3 : listes du chantier choisi */
   renderAccueil();
   toast(`Chantier actif : ${p.nom||id} ✓`,'success');
 }
@@ -1371,6 +1389,10 @@ function projetToForm(p){
     nom:p.nom||'', description:p.description||'', projet_id:p.projet_id||'', statut:p.statut||'Actif',
     no_projet:p.no_projet||'', adresse_chantier:p.adresse_chantier||'',
     resp_nom:p.resp_nom||(nonChef()?'':(state.config.auteur||(SB&&SB.nom)||'')), resp_gsm:p.resp_gsm||'', resp_email:p.resp_email||'',
+    chef_equipe_id:(p.chef_equipe&&p.chef_equipe.id)||'',
+    remplacant_jour:(p.remplacements&&p.remplacements[todayISO()]&&p.remplacements[todayISO()].id)||'',
+    rappel_matin:(p.rappels&&p.rappels.matin)||'07:00', rappel_soir:(p.rappels&&p.rappels.soir)||'14:30',
+    rappel_actif:(p.rappels&&p.rappels.actif===false)?'non':'oui',
     pouvoir_adjudicateur:p.pouvoir_adjudicateur||'', no_dossier:p.no_dossier||'', csc_no:p.csc_no||'',
     csc_ref:p.csc_ref||'', journal_no:p.journal_no||1,
     ent_nom:ent.nom||p.entrepreneur_nom||'', ent_adresse:ent.adresse||p.adresse||'',
@@ -1389,7 +1411,29 @@ function projetToForm(p){
     jours_retard:(p.jours_retard!=null?p.jours_retard:0)
   };
 }
-function renderProjet(){ formFill($('#form-projet'), projetToForm(state.projet)); applyRoleUI(); }
+function optionsEquipe(sel,liste,courant,vide){
+  const o=['<option value="">'+esc(vide)+'</option>'].concat(liste.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.nom)
+    +(m.role==='sous_traitant'?' ('+esc(m.entreprise||'sous-traitant')+')':'')+'</option>'));
+  if(courant && courant.id && !liste.some(m=>m.id===courant.id)) o.push('<option value="'+esc(courant.id)+'">'+esc(courant.nom||'?')+'</option>');
+  sel.innerHTML=o.join('');
+}
+function equipeChantier(pid){ return (EQUIPE||[]).filter(m=>m.actif!==false && m.role!=='chef' && (m.role==='ouvrier' || (m.chantiers||[]).includes(pid))); }
+function remplirChoixRedaction(p){
+  const f=$('#form-projet'); if(!f) return;
+  const s1=f.querySelector('[name="chef_equipe_id"]'), s2=f.querySelector('[name="remplacant_jour"]'); if(!s1||!s2) return;
+  const pid=(p&&p.id)||'main', l=equipeChantier(pid);
+  optionsEquipe(s1,l,p&&p.chef_equipe,'Moi (responsable des travaux)');
+  optionsEquipe(s2,l,p&&p.remplacements&&p.remplacements[todayISO()],'— personne —');
+}
+function renderProjet(){
+  remplirChoixRedaction(state.projet);
+  formFill($('#form-projet'), projetToForm(state.projet)); applyRoleUI();
+  if(estChef() && navigator.onLine) sbEquipe('liste').then(r=>{
+    EQUIPE=r.membres||[]; const f=$('#form-projet'); if(!f) return;
+    const a=f.querySelector('[name="chef_equipe_id"]'), b=f.querySelector('[name="remplacant_jour"]'), v1=a.value, v2=b.value;
+    remplirChoixRedaction(state.projet); a.value=v1; b.value=v2;
+  }).catch(()=>{});
+}
 
 /* ═══════════ RENDER PROJETS (écran de bascule multi-chantier) ═══════════ */
 function renderProjetsScreen(){
@@ -1450,6 +1494,16 @@ $('#save-projet').addEventListener('click',async()=>{
   base.nom=d.nom; base.description=d.description;
   base.no_projet=d.no_projet; base.adresse_chantier=d.adresse_chantier;
   base.resp_nom=d.resp_nom; base.resp_gsm=d.resp_gsm; base.resp_email=d.resp_email;
+  /* v7.3 : rédacteur du journal (chef d'équipe, remplaçant du jour) et rappels email */
+  const nomDe=id=>{ const m=(EQUIPE||[]).find(x=>x.id===id); if(m) return m.nom;
+    const o=[...$('#form-projet').querySelectorAll('select[name="chef_equipe_id"] option, select[name="remplacant_jour"] option')].find(x=>x.value===id);
+    return o?o.textContent.replace(/\s\(.*\)$/,''):''; };
+  base.chef_equipe=d.chef_equipe_id?{id:d.chef_equipe_id, nom:nomDe(d.chef_equipe_id)}:null;
+  const rem={...(base.remplacements||{})}, lim=new Date(Date.now()-14*864e5).toISOString().slice(0,10);
+  Object.keys(rem).forEach(k=>{ if(k<lim) delete rem[k]; });
+  if(d.remplacant_jour) rem[todayISO()]={id:d.remplacant_jour, nom:nomDe(d.remplacant_jour)}; else delete rem[todayISO()];
+  base.remplacements=rem;
+  base.rappels={actif:d.rappel_actif!=='non', matin:d.rappel_matin||'07:00', soir:d.rappel_soir||'14:30'};
   base.projet_id=d.projet_id||base.id;                     /* champ legacy pour le PDF */
   base.statut=d.statut;
   base.pouvoir_adjudicateur=d.pouvoir_adjudicateur; base.no_dossier=d.no_dossier; base.csc_no=d.csc_no;
@@ -1480,6 +1534,10 @@ function newFolio(){
     const jn=currentJournalNo();
     const ex=myFolios().find(x=>x.date===todayISO() && (Number(x.journal_no)||1)===jn);
     if(ex){ toast('Le folio du jour existe déjà — je l\'ouvre'); openFolio(ex.id); return; }
+    if(nonChef()){
+      const a=redacteurDuJour(state.config.projet_id||'main', todayISO());
+      if(a && a.id!==idMoi()){ toast('Aujourd\'hui, le journal de '+projetNom()+' est rempli par '+a.nom,'error'); return; }
+    }
   }
   state.curFolioId=null;
   const f={ id:uid(), folio_no:nextFolioNo(), journal_no:currentJournalNo(), date:todayISO(), heures_debut:'06:30', heures_fin:'15:00',
@@ -1588,8 +1646,9 @@ const _statutSel=$('#form-folio [name="statut"]'); if(_statutSel) _statutSel.add
 
 async function doSaveFolio(forceStatut){
   const cur0=state.curFolioId? state.folios.find(x=>String(x.id)===state.curFolioId) : null;
-  if(cur0 && verrouActif(cur0)){ await infoModal('Folio signé','Ce folio est signé : il ne peut plus être modifié. Pour corriger ou compléter, utilise son complément.'); return; }
   const d=formRead($('#form-folio'));
+  const e0=etatRedaction(cur0||{projet_id:state.config.projet_id||'main', date:d.date});
+  if(e0.lock){ await infoModal('Modification impossible', e0.msg); return; }
   let f=state.curFolioId? {...state.folios.find(x=>String(x.id)===state.curFolioId)} : {};
   Object.assign(f,d);
   f.id=state.curFolioId||f.id||uid();
@@ -1614,11 +1673,15 @@ async function doSaveFolio(forceStatut){
 }
 $('#save-folio').addEventListener('click',()=>doSaveFolio(null));
 $('#save-folio-draft').addEventListener('click',()=>doSaveFolio('brouillon'));
+$('#folio-visa').addEventListener('click',async()=>{
+  const ok=await confirmModal('Signer ta saisie ?','Après ta signature, tu ne pourras plus modifier ce folio. Le responsable des travaux le contrôlera et le signera.');
+  if(ok) doSaveFolio('À signer');
+});
 $('#folio-back').addEventListener('click',()=>show('historique'));
 $('#folio-delete').addEventListener('click',async()=>{
   if(!state.curFolioId){ show('historique'); return; }
   const fd=state.folios.find(x=>String(x.id)===state.curFolioId);
-  if(fd && verrouActif(fd)){ await infoModal('Folio signé','Un folio signé ne peut pas être supprimé.'); return; }
+  if(fd && connecte() && estSigne(fd)){ await infoModal('Folio signé','Un folio signé ne peut pas être supprimé.'); return; }
   if(nonChef()){ toast('Réservé au responsable des travaux','error'); return; }
   const ok=await confirmModal('Supprimer ce folio ?','Cette action est irréversible.');
   if(!ok) return;
@@ -2214,7 +2277,9 @@ const REP_DEFS={
 };
 let REP={ouvriers:[],materiel:[],materiaux:[],visiteurs:[]};
 let repTab='ouvriers';
-async function loadReps(){ for(const k of Object.keys(REP_DEFS)){ try{ REP[k]=(await dbAll(REP_DEFS[k].store))||[]; }catch(_){ REP[k]=[]; } } }
+/* v7.3 : chaque liste appartient à un chantier ; les métiers EEG (« * ») sont communs */
+function repChantier(type,e){ const pid=(e&&e.projet_id)||(type==='ouvriers'?'*':'main'); return pid==='*'||pid===currentProjetId(); }
+async function loadReps(){ for(const k of Object.keys(REP_DEFS)){ try{ REP[k]=((await dbAll(REP_DEFS[k].store))||[]).filter(e=>repChantier(k,e)); }catch(_){ REP[k]=[]; } } }
 function renderReps(){
   $$('#rep-tabs .rep-tab').forEach(b=>b.classList.toggle('active', b.dataset.tab===repTab));
   $('#rep-title').textContent='Répertoire — '+REP_DEFS[repTab].titre;
@@ -2233,13 +2298,13 @@ function renderRepRows(){
   });
 }
 function collectRep(){
-  REP[repTab]=$$('#rep-rows .rep-row').map((r,i)=>{ const prev=REP[repTab][i]; const o={id:(prev&&prev.id)||uid()}; r.querySelectorAll('.rep-f').forEach(f=>o[f.dataset.k]=f.value.trim()); return o; });
+  REP[repTab]=$$('#rep-rows .rep-row').map((r,i)=>{ const prev=REP[repTab][i]; const o={id:(prev&&prev.id)||uid(), projet_id:(prev&&prev.projet_id)||(repTab==='ouvriers'?'*':currentProjetId())}; r.querySelectorAll('.rep-f').forEach(f=>o[f.dataset.k]=f.value.trim()); return o; });
 }
 async function saveReps(){
   collectRep(); const def=REP_DEFS[repTab];
   let existing=[]; try{ existing=await dbAll(def.store); }catch(_){}
   const keep=REP[repTab].filter(e=>def.cols.some(([k])=>e[k])); const ids=new Set(keep.map(e=>e.id));
-  for(const e of existing){ if(!ids.has(e.id)){ try{await dbDel(def.store,e.id);}catch(_){} } }
+  for(const e of existing){ if(!ids.has(e.id) && repChantier(repTab,e)){ try{await dbDel(def.store,e.id);}catch(_){} } }   /* ne touche pas aux listes des autres chantiers */
   for(const e of keep){ try{await dbPut(def.store,e);}catch(_){} }
   REP[repTab]=keep; buildOuvrierSuggestions(); buildCaseRepPickers(); syncDot('dirty'); toast('Répertoire enregistré ✓','success'); renderRepRows();
 }
@@ -2253,7 +2318,7 @@ function repImportCsv(text){
   const hdr=rows[0].map(c=>c.toLowerCase());
   const words=['classe','metier','métier','designation','désignation','nom','marque','unite','unité','fournisseur','societe','société','fonction','entreprise','type','ref'];
   const body=hdr.some(h=>words.some(w=>h.includes(w)))?rows.slice(1):rows; let n=0;
-  body.forEach(cells=>{ const o={id:uid()}; def.cols.forEach(([k],idx)=>o[k]=(cells[idx]||'').trim()); if(def.cols.some(([k])=>o[k])){ REP[repTab].push(o); n++; } });
+  body.forEach(cells=>{ const o={id:uid(), projet_id:repTab==='ouvriers'?'*':currentProjetId()}; def.cols.forEach(([k],idx)=>o[k]=(cells[idx]||'').trim()); if(def.cols.some(([k])=>o[k])){ REP[repTab].push(o); n++; } });
   return n;
 }
 function repLabel(type,e){
@@ -2276,7 +2341,7 @@ async function harvestOuvriers(list){
   for(const o of (list||[])){
     if(!o.classe && !o.metier) continue;
     const k=key(o.classe,o.metier); if(have.has(k)) continue; have.add(k);
-    const e={id:uid(), classe:o.classe||'', metier:o.metier||'', entreprise:'EEG'};
+    const e={id:uid(), classe:o.classe||'', metier:o.metier||'', entreprise:'EEG', projet_id:'*'};
     REP.ouvriers.push(e); try{ await dbPut(STORES.rep_ouvriers,e); }catch(_){}
   }
   buildOuvrierSuggestions();
@@ -2753,7 +2818,27 @@ const ROLE_LIB={chef:'Responsable des travaux', ouvrier:'Ouvrier', sous_traitant
 function roleLib(r){ return ROLE_LIB[r]||'Ouvrier'; }
 function repStore(store){ return !!SYNC_TABLES[store] && SYNC_TABLES[store].table==='repertoires'; }
 function estSigne(f){ return !!f && (STATUTS_FERMES.includes(f.statut) || f.signature_entrepreneur==='Signé' || f.signature_prepose==='Signé'); }
-function verrouActif(f){ return connecte() && estSigne(f); }
+let DEVERROUILLE=new Set();                                  /* folios signés ouverts en modification par le responsable */
+function idMoi(){ return SB&&SB.user_id; }
+function redacteurDuJour(pid,date){
+  const p=getProjetById(pid||'main'); if(!p) return null;
+  const r=(p.remplacements&&p.remplacements[date])||p.chef_equipe||null;
+  return r&&r.id?r:null;
+}
+function etatRedaction(f){
+  if(!connecte()||!f) return {lock:false};
+  if(estChef()){
+    if(estSigne(f) && !DEVERROUILLE.has(String(f.id))) return {lock:true, chefOuvre:true, msg:'🔒 Signé — lecture seule.'};
+    return {lock:false};
+  }
+  if(estSigne(f)) return {lock:true, msg:'🔒 Signé — seul le responsable des travaux peut le modifier. Pour compléter : complément.'};
+  if(f._visa) return {lock:true, msg:'✍️ Saisie signée par '+(f._visa.nom||'le rédacteur')+' — seul le responsable peut la rouvrir.'};
+  const red=f._redacteur&&f._redacteur.id;
+  if(red && red!==idMoi()) return {lock:true, msg:'Ce folio est rempli par '+(f._redacteur.nom||'un autre membre')+'.'};
+  if(!red){ const a=redacteurDuJour(f.projet_id,f.date); if(a && a.id!==idMoi()) return {lock:true, msg:'Le journal du '+fmtDate(f.date)+' est rempli par '+a.nom+'.'}; }
+  return {lock:false};
+}
+function verrouActif(f){ return etatRedaction(f).lock; }
 async function loadSB(){
   const s=await dbGet(STORES.config,'sb_session'); SB=s&&s.value||null;
   const t=await dbGet(STORES.config,'sb_sync'); SBS={cursors:{}, last:null, skip:false, ...(t&&t.value||{})};
@@ -3006,7 +3091,10 @@ async function sbPush(){
       const row=r[0];
       await dbPutRaw(STORES.sync_meta,{id:ob.id, base:row.data||{}, rev:row.rev});
       const cur=await dbGet(STORES.sync_outbox,ob.id);
-      if(cur && cur.t===ob.t) await dbDelRaw(STORES.sync_outbox,ob.id);   /* sinon : nouvelle saisie pendant l'envoi, on renverra */
+      if(cur && cur.t===ob.t){                                           /* sinon : nouvelle saisie pendant l'envoi, on renverra */
+        await dbDelRaw(STORES.sync_outbox,ob.id);
+        if(row.data && !same(row.data,data)) await dbPutRaw(ob.store, fromData(ob.store,ob.rid,row.data));   /* v7.3 : le serveur fait foi */
+      }
       envoyes++;
     }catch(e){
       if(e.code==='P0001' || e.code==='42501' || e.status===403){ await refusServeur(ob,loc,e); continue; }
@@ -3056,6 +3144,9 @@ async function refusServeur(ob,loc,e){
   if(/FOLIO_SIGNE/.test(msg) && locData && row){
     const sauve=await sauverDansComplement(locData,row.data||{});
     toast('Folio N°'+pad(locData.folio_no)+' signé : il ne peut plus changer.'+(sauve?' Tes ajouts sont dans son complément.':''),'error');
+  }else if(/REDACTEUR|VISA/.test(msg)){
+    const t=msg.replace(/^[\s\S]*?(REDACTEUR|VISA):\s*/,'');
+    toast(t.charAt(0).toUpperCase()+t.slice(1)+(row?' — modification annulée':' — ton brouillon reste sur cet appareil'),'error');
   }else if(/COMPLEMENT_SIGNE/.test(msg)){
     toast('Complément d\'un folio signé : on peut ajouter du texte, pas modifier l\'existant','error');
   }else if(/SUPPRESSION/.test(msg)){
@@ -3096,7 +3187,7 @@ async function runSync(manuel){
     let ch=await sbPull();
     if(estSousTraitant()) ch+=await purgerHorsChantiers();
     const env=await sbPush();
-    if(env) ch+=await sbPull();
+    if(env){ ch+=await sbPull(); ch++; }
     SBS.last=new Date().toISOString(); await saveSBS();
     const reste=(await dbAll(STORES.sync_outbox)).length;
     syncDot(reste?'dirty':'synced');
@@ -3181,9 +3272,9 @@ function applyRoleUI(){
 }
 function applyFolioLock(f){
   const form=$('#form-folio'); if(!form) return;
-  const lock=verrouActif(f);
+  const e=etatRedaction(f), lock=e.lock;
   form.querySelectorAll('input,select,textarea').forEach(el=>{ el.disabled=lock; });
-  ['#add-ouvrier','#add-photo','#btn-meteo','#save-folio','#save-folio-draft','#folio-delete'].forEach(s=>{ const b=$(s); if(b) b.disabled=lock; });
+  ['#add-ouvrier','#add-photo','#btn-meteo','#save-folio','#save-folio-draft','#folio-delete','#folio-visa'].forEach(s=>{ const b=$(s); if(b) b.disabled=lock; });
   form.querySelectorAll('.row-del,.photo-del').forEach(b=>{ b.disabled=lock; });
   if(!lock && nonChef()){
     form.querySelectorAll('[name="signature_prepose"],[name="signature_entrepreneur"]').forEach(el=>{ el.disabled=true; });
@@ -3191,8 +3282,52 @@ function applyFolioLock(f){
   }else{
     form.querySelectorAll('[name="statut"] option').forEach(o=>{ o.disabled=false; });
   }
+  const v=$('#folio-visa'); if(v) v.style.display=(nonChef() && !lock)?'':'none';
   const h=$('#folio-horo');
-  if(h && lock) h.textContent='🔒 Signé — lecture seule. Pour corriger : complément.';
+  if(h && lock) h.textContent=e.msg;
+  renderRedaction(f,e);
+}
+function fmtHeure(iso){ const d=new Date(iso); return isNaN(d)?'':d.toLocaleString('fr-BE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}); }
+function renderRedaction(f,e){
+  const z=$('#folio-redac'); if(!z) return;
+  if(!connecte()||!f){ z.innerHTML=''; return; }
+  const red=(f._redacteur&&f._redacteur.nom)||((redacteurDuJour(f.projet_id,f.date)||{}).nom);
+  const parts=[];
+  if(red) parts.push('Rédacteur : <strong>'+esc(red)+'</strong>');
+  if(f._visa) parts.push('saisie signée le '+esc(fmtHeure(f._visa.at)));
+  let html=parts.length?'<span>'+parts.join(' · ')+'</span>':'';
+  if(estChef()){
+    if(e.chefOuvre) html+='<button type="button" class="btn btn-ghost btn-compact" id="folio-ouvrir">✏️ Modifier ce folio signé</button>';
+    if(state.curFolioId) html+='<button type="button" class="btn btn-ghost btn-compact" id="folio-histo">🕘 Historique</button>';
+  }
+  z.innerHTML=html;
+  const o=$('#folio-ouvrir'); if(o) o.onclick=async()=>{
+    const pre=f.signature_prepose==='Signé';
+    const ok=await confirmModal('Modifier ce folio signé ?','Chaque changement est gardé dans l\'historique (qui, quand, avant → après).'
+      +(pre?' Si tu changes le contenu, la signature du préposé sera annulée : il devra signer à nouveau.':''));
+    if(!ok) return; DEVERROUILLE.add(String(f.id)); applyFolioLock(f); toast('Folio ouvert en modification','success');
+  };
+  const hb=$('#folio-histo'); if(hb) hb.onclick=()=>voirHistorique(state.curFolioId);
+}
+const CHAMP_LIB={statut:'Statut', signature_entrepreneur:'Signature entrepreneur', signature_prepose:'Signature préposé', ouvriers:'Ouvriers',
+  ouvriers_total:'Total ouvriers', photos:'Photos', date:'Date', folio_no:'N° de folio', journal_no:'N° de journal', heures_debut:'Début',
+  heures_fin:'Fin', etat_atmospherique:'Météo', temp_8h:'T° 8 h', temp_16h:'T° 16 h', auteur:'Auteur', projet_id:'Chantier'};
+function libChamp(k){ const m=/^case_([A-K])$/.exec(k); return m?'Case '+m[1]:(CHAMP_LIB[k]||k); }
+async function voirHistorique(id){
+  const box=$('#modal-box');
+  box.innerHTML='<h3>Historique du folio</h3><div id="histo-liste" class="screen-sub">Chargement…</div>'
+    +'<div class="modal-actions"><button class="btn btn-primary" id="m-ok">Fermer</button></div>';
+  $('#modal').classList.add('open'); box.querySelector('#m-ok').onclick=()=>$('#modal').classList.remove('open');
+  const z=box.querySelector('#histo-liste');
+  if(!navigator.onLine){ z.textContent='L\'historique demande du réseau.'; return; }
+  try{
+    const rows=await sbRest('GET','historique?select=a,action,par_nom,details&cible=eq.folio&cible_id=eq.'+encodeURIComponent(id)+'&order=a.desc&limit=200')||[];
+    if(!rows.length){ z.textContent='Aucune modification enregistrée (l\'historique démarre avec la version 7.3).'; return; }
+    const val=v=>(v==null||v==='')?'—':esc(typeof v==='string'?v:JSON.stringify(v));
+    z.innerHTML=rows.map(r=>'<div class="histo-l"><div><strong>'+esc(fmtHeure(r.a))+'</strong> · '+esc(r.action)+' · '+esc(r.par_nom||'serveur')+'</div>'
+      +Object.entries(r.details||{}).filter(([k])=>!/^(id|created_at)$/.test(k))
+        .map(([k,ab])=>'<div class="histo-c">'+esc(libChamp(k))+' : <s>'+val(ab&&ab[0])+'</s> → '+val(ab&&ab[1])+'</div>').join('')+'</div>').join('');
+  }catch(err){ z.textContent='Historique indisponible : '+err.message; }
 }
 
 /* ── Réglages : compte & équipe (v7.2 : responsable des travaux, fiches complètes, sous-traitants) ── */
@@ -3280,7 +3415,8 @@ async function renderCompte(){
     html+='<h3 class="section-title" style="margin-top:6px;">Équipe</h3><ul class="folio-list" id="cpt-equipe"><li class="empty-state">Chargement…</li></ul>'
       +'<p class="subgroup-title">Ajouter un compte</p>'+ficheHTML('cpt',{},'ouvrier',true)
       +'<button type="button" class="btn btn-primary btn-block" id="cpt-add">＋ Ajouter l\'ouvrier</button>'
-      +'<p class="screen-sub" id="cpt-aide" style="margin-top:8px;"></p>';
+      +'<p class="screen-sub" id="cpt-aide" style="margin-top:8px;"></p>'
+      +'<h3 class="section-title" style="margin-top:14px;">Rappels par email</h3><div id="rap-zone" class="screen-sub">Chargement…</div>';
   }
   z.innerHTML=html;
   $('#cpt-sync').onclick=()=>runSync(true);
@@ -3309,7 +3445,29 @@ async function renderCompte(){
       finally{ btn.disabled=false; }
     };
     renderEquipe();
+    renderRappels();
   }
+}
+async function renderRappels(){
+  const z=$('#rap-zone'); if(!z) return;
+  let st;
+  try{ st=await sbEquipe('rappels_etat'); }
+  catch(e){ z.textContent=navigator.onLine?('Indisponible : '+e.message):'Indisponible hors-ligne.'; return; }
+  z.innerHTML='<p>'+(st.configure?'✅ Activés — envoyés depuis <strong>'+esc(st.expediteur)+'</strong> (clé …'+esc(st.cle_fin)+').':'⚠️ Pas encore activés.')+'</p>'
+    +'<p>Le rédacteur du jour reçoit un email le matin, puis en fin de journée si le folio n\'est pas signé (jours ouvrables, hors fériés). Les heures se règlent dans chaque chantier (Projet → Rédaction du journal).</p>'
+    +(st.configure?'':'<p><strong>Pour activer (gratuit, une seule fois) :</strong> crée un compte sur brevo.com avec ton adresse email → menu « SMTP &amp; API » → « Clés API » → « Générer une nouvelle clé », puis colle-la ci-dessous.</p>')
+    +'<div class="field"><label>Clé API Brevo</label><input id="rap-cle" autocomplete="off" spellcheck="false" placeholder="'+(st.configure?'(inchangée)':'xkeysib-…')+'"></div>'
+    +'<div class="field"><label>Email d\'expéditeur (celui de ton compte Brevo)</label><input id="rap-exp" type="email" autocomplete="off" value="'+esc(st.expediteur||'')+'"></div>'
+    +'<div class="grid-2"><button type="button" class="btn btn-primary" id="rap-save">Enregistrer</button><button type="button" class="btn btn-secondary" id="rap-test"'+(st.configure?'':' disabled')+'>Envoyer un test</button></div>'
+    +((st.derniers||[]).length?'<p class="subgroup-title">Derniers rappels</p><ul class="rap-liste">'+st.derniers.map(r=>'<li>'+esc(fmtDate(r.jour))+' · '+esc(r.moment)+' · '
+      +esc(r.projet_id==='test'?'test':nomChantier(r.projet_id))+' · '+esc(r.email||'—')+' · '+esc(r.statut)+(r.detail?' — '+esc(r.detail):'')+'</li>').join('')+'</ul>':'');
+  $('#rap-save').onclick=async()=>{
+    const cle=$('#rap-cle').value.trim(), expediteur=$('#rap-exp').value.trim();
+    try{ await sbEquipe('rappels_config',{cle,expediteur}); toast('Rappels enregistrés ✓','success'); renderRappels(); }catch(e){ toast(e.message,'error'); }
+  };
+  $('#rap-test').onclick=async()=>{
+    try{ const r=await sbEquipe('rappels_test',{}); toast('Email de test envoyé à '+r.email+' ✓','success'); renderRappels(); }catch(e){ toast(e.message,'error'); }
+  };
 }
 function membreHTML(m){
   const l1=[m.role==='sous_traitant'?(m.entreprise||'Sous-traitant'):roleLib(m.role), m.classe, m.metier].filter(Boolean).map(esc).join(' · ');

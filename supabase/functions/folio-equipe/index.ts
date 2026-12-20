@@ -1,4 +1,4 @@
-// Folio v7.2 — gestion de l'équipe (responsable des travaux / ouvriers / sous-traitants)
+// Folio v7.3 — gestion de l'équipe (responsable des travaux / ouvriers / sous-traitants) + rappels email
 // verify_jwt = false : l'autorisation est faite ici (jeton utilisateur vérifié + rôle lu en base).
 // Les GSM, emails, identifiants et chantiers ne sortent d'ici que pour le responsable.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -13,7 +13,7 @@ const admin = createClient(URL_SB, cleSecrete(), { auth: { persistSession: false
 const DOMAINE = 'equipe.folio.invalid';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-folio-cron',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -146,6 +146,99 @@ async function modifier(b: Record<string, unknown>) {
   return row;
 }
 
+/* ═══ Rappels email (Brevo) ═══ */
+const FOLIO_URL = 'https://ramizxhixha-a11y.github.io/journal-travaux-/';
+async function reglage(cle: string): Promise<string> {
+  const { data } = await admin.from('reglages_serveur').select('valeur').eq('cle', cle).maybeSingle();
+  return (data && data.valeur) || '';
+}
+async function poserReglage(cle: string, valeur: string) {
+  const { error } = await admin.from('reglages_serveur').upsert({ cle, valeur });
+  if (error) throw error.message;
+}
+function egal(a: string, b: string): boolean {            // comparaison à temps constant
+  if (!a || !b || a.length !== b.length) return false;
+  let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+/* Heure et jour à Bruxelles */
+export function bruxelles(d = new Date()) {
+  const f = new Intl.DateTimeFormat('fr-BE', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'long', hour12: false });
+  const p: Record<string, string> = {}; f.formatToParts(d).forEach((x) => { p[x.type] = x.value; });
+  const jour = `${p.year}-${p.month}-${p.day}`;
+  return { jour, hm: `${p.hour === '24' ? '00' : p.hour}:${p.minute}`, nomJour: p.weekday, jj: `${p.day}/${p.month}` };
+}
+/* Jours fériés légaux belges */
+export function ferie(iso: string): boolean {
+  const [y, m, d] = iso.split('-').map(Number);
+  const fixes = ['01-01', '05-01', '07-21', '08-15', '11-01', '11-11', '12-25'];
+  if (fixes.includes(iso.slice(5))) return true;
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, dd = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25),
+    g = Math.floor((b - f + 1) / 3), h = (19 * a + b - dd - g + 15) % 30, i = Math.floor(c / 4), k = c % 4,
+    l = (32 + 2 * e + 2 * i - h - k) % 7, mm = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mois = Math.floor((h + l - 7 * mm + 114) / 31), jour = ((h + l - 7 * mm + 114) % 31) + 1;
+  const paques = Date.UTC(y, mois - 1, jour), t = Date.UTC(y, m - 1, d), J = 86400000;
+  return [1, 39, 50].some((n) => t === paques + n * J);   // lundi de Pâques, Ascension, lundi de Pentecôte
+}
+const hm = (v: unknown, def: string) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : def);
+const escH = (t: string) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+async function envoyerEmail(to: string, nomDest: string, sujet: string, texte: string) {
+  const cle = await reglage('email_cle'), exp = await reglage('email_expediteur');
+  if (!cle || !exp) throw 'Rappels email pas encore configurés (clé Brevo et adresse d\'expéditeur)';
+  const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1f2d33">'
+    + escH(texte).replace(/\n/g, '<br>').replace(escH(FOLIO_URL), `<a href="${FOLIO_URL}">Ouvrir Folio</a>`) + '</div>';
+  const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: { 'api-key': cle, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ sender: { name: 'Folio — EEG', email: exp }, to: [{ email: to, name: nomDest }], subject: sujet, textContent: texte, htmlContent: html }),
+  });
+  if (!r.ok) throw `Brevo ${r.status} : ${(await r.text()).slice(0, 200)}`;
+}
+async function noter(projet_id: string, jour: string, moment: string, dest: string | null, email: string, statut: string, detail = '') {
+  await admin.from('rappels_journal').upsert({ projet_id, jour, moment, destinataire: dest, email, statut, detail: detail.slice(0, 300), a: new Date().toISOString() });
+}
+async function tickRappels() {
+  const B = bruxelles();
+  const wd = new Date(B.jour + 'T12:00:00Z').getUTCDay();
+  if (wd === 0 || wd === 6 || ferie(B.jour)) return { ok: true, info: 'jour non ouvrable' };
+  const { data: projets } = await admin.from('projets').select('id, data').eq('supprime', false);
+  const { data: chef } = await admin.from('profils').select('id, nom, email').eq('role', 'chef').maybeSingle();
+  const res: string[] = [];
+  for (const p of projets || []) {
+    const d = (p.data || {}) as Record<string, any>;
+    if (['Clôturé', 'Archivé'].includes(d.statut)) continue;
+    const r = d.rappels || {};
+    if (r.actif === false) continue;
+    const designe = (d.remplacements && d.remplacements[B.jour] && d.remplacements[B.jour].id) || (d.chef_equipe && d.chef_equipe.id) || (chef && chef.id);
+    if (!designe) continue;
+    const { data: dest } = await admin.from('profils').select('id, nom, email, actif').eq('id', designe).maybeSingle();
+    if (!dest || !dest.actif) continue;
+    const { data: deja } = await admin.from('rappels_journal').select('moment').eq('projet_id', p.id).eq('jour', B.jour);
+    const faits = new Set((deja || []).map((x: { moment: string }) => x.moment));
+    const chantier = String(d.nom || p.id), signe = (chef && chef.nom) || 'Le responsable des travaux';
+    const moments: [string, string][] = [['matin', hm(r.matin, '07:00')], ['soir', hm(r.soir, '14:30')]];
+    for (const [moment, heure] of moments) {
+      if (faits.has(moment) || B.hm < heure) continue;
+      const [h, m] = heure.split(':').map(Number); const [h2, m2] = B.hm.split(':').map(Number);
+      if ((h2 * 60 + m2) - (h * 60 + m) > 180) { await noter(p.id, B.jour, moment, dest.id, dest.email || '', 'trop tard'); continue; }
+      if (moment === 'soir') {
+        const { data: f } = await admin.from('folios').select('id').eq('projet_id', p.id).eq('date_folio', B.jour).eq('supprime', false)
+          .or('signe.eq.true,visa_at.not.is.null').limit(1);
+        if (f && f.length) { await noter(p.id, B.jour, moment, dest.id, dest.email || '', 'inutile (déjà signé)'); continue; }
+      }
+      if (!dest.email) { await noter(p.id, B.jour, moment, dest.id, '', 'pas d\'email dans sa fiche'); continue; }
+      const prenom = String(dest.nom).split(' ')[0];
+      const sujet = moment === 'matin' ? `Folio du ${B.jj} — chantier ${chantier}` : `Folio du ${B.jj} pas encore signé — chantier ${chantier}`;
+      const texte = moment === 'matin'
+        ? `Bonjour ${prenom},\n\nPetit rappel : c'est toi qui remplis aujourd'hui le journal des travaux du chantier ${chantier}. Pense à le compléter au fil de la journée et à signer ta saisie avant de partir.\n\n${FOLIO_URL}\n\nMerci et bonne journée,\n${signe}\nResponsable des travaux — EEG Techniques Spéciales`
+        : `Bonjour ${prenom},\n\nLe folio d'aujourd'hui (${B.jj}) du chantier ${chantier} n'est pas encore signé. Peux-tu le compléter et signer ta saisie avant de quitter le chantier ?\n\n${FOLIO_URL}\n\nMerci beaucoup et bonne soirée,\n${signe}\nResponsable des travaux — EEG Techniques Spéciales`;
+      try { await envoyerEmail(dest.email, dest.nom, sujet, texte); await noter(p.id, B.jour, moment, dest.id, dest.email, 'envoyé'); res.push(`${p.id}/${moment}`); }
+      catch (e) { await noter(p.id, B.jour, moment, dest.id, dest.email, 'erreur', String(e)); }
+    }
+  }
+  return { ok: true, envoyes: res };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Méthode non autorisée' }, 405);
@@ -154,6 +247,12 @@ Deno.serve(async (req: Request) => {
     const a = b && b.action;
 
     if (a === 'etat') return json({ chef_existe: await chefExiste(), domaine: DOMAINE });
+
+    if (a === 'rappels_tick') {
+      const sec = await reglage('cron_secret');
+      if (!egal(req.headers.get('x-folio-cron') || '', sec)) return json({ error: 'Non autorisé' }, 403);
+      return json(await tickRappels());
+    }
 
     if (a === 'installer') {
       if (await chefExiste()) return json({ error: 'Le compte du responsable existe déjà — connecte-toi avec ton nom et ton code PIN' }, 409);
@@ -166,6 +265,30 @@ Deno.serve(async (req: Request) => {
     const moi = await appelant(req);
     if (!moi) return json({ error: 'Connexion requise' }, 401);
     if (moi.role !== 'chef') return json({ error: 'Réservé au responsable des travaux' }, 403);
+
+    if (a === 'rappels_etat') {
+      const cle = await reglage('email_cle');
+      const { data: der } = await admin.from('rappels_journal').select('projet_id, jour, moment, email, statut, detail, a').order('a', { ascending: false }).limit(12);
+      return json({ ok: true, configure: !!cle, cle_fin: cle ? cle.slice(-4) : '', expediteur: await reglage('email_expediteur'), derniers: der || [] });
+    }
+    if (a === 'rappels_config') {
+      const exp = txt(b.expediteur, 120).toLowerCase();
+      if (!/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(exp)) throw 'Adresse d\'expéditeur invalide';
+      const cle = String(b.cle ?? '').trim();
+      if (cle && !/^xkeysib-[A-Za-z0-9-]{20,200}$/.test(cle)) throw 'Clé Brevo invalide (elle commence par « xkeysib- »)';
+      if (!cle && !(await reglage('email_cle'))) throw 'Colle la clé API Brevo';
+      if (cle) await poserReglage('email_cle', cle);
+      await poserReglage('email_expediteur', exp);
+      return json({ ok: true });
+    }
+    if (a === 'rappels_test') {
+      const { data: me } = await admin.from('profils').select('nom, email').eq('id', moi.id).maybeSingle();
+      const to = txt(b.email, 120).toLowerCase() || (me && me.email) || '';
+      if (!/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(to)) throw 'Indique ton email dans ta fiche (Équipe → Modifier) pour recevoir le test';
+      await envoyerEmail(to, (me && me.nom) || 'Responsable', 'Folio — test des rappels', `Bonjour ${(me && me.nom) || ''},\n\nCeci est un test : les rappels de Folio fonctionnent.\n\n${FOLIO_URL}\n\nFolio — EEG Techniques Spéciales`);
+      await noter('test', bruxelles().jour, 'test', moi.id, to, 'envoyé');
+      return json({ ok: true, email: to });
+    }
 
     if (a === 'liste') {
       const { data, error } = await admin.from('profils').select(COLONNES).order('role').order('nom');
