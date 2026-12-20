@@ -248,7 +248,7 @@
     </svg>
     <div class="brand-txt">
       <h1>Folio</h1>
-      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.3</p>
+      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.3.1</p>
     </div>
   </div>
   <span class="sync-dot" id="sync-dot" title="Statut"></span>
@@ -730,7 +730,7 @@
 'use strict';
 
 /* ═══════════ CONSTANTES & ÉTAT ═══════════ */
-const APP_VERSION='7.3';
+const APP_VERSION='7.3.1';
 const DB_NAME='journal-travaux-db';
 const DB_VERSION=6;
 const STORES={
@@ -3184,6 +3184,7 @@ async function runSync(manuel){
   syncBusy=true;
   try{
     if(!Object.keys(SBS.cursors||{}).length) await marquerToutLocal();
+    await rafraichirProfil();
     let ch=await sbPull();
     if(estSousTraitant()) ch+=await purgerHorsChantiers();
     const env=await sbPush();
@@ -3201,6 +3202,16 @@ async function runSync(manuel){
   }finally{
     syncBusy=false;
     if(syncAgain){ syncAgain=false; scheduleSync(500); }
+  }
+}
+/* v7.3.1 : nom et rôle relus sur le serveur à chaque synchro (changement de nom, de rôle, compte retiré) */
+async function rafraichirProfil(){
+  const p=await sbRest('GET','profils?select=nom,role,actif&id=eq.'+encodeURIComponent(SB.user_id));
+  if(!p||!p.length||!p[0].actif){ await sbLogout(true); applyRoleUI(); showLogin(); throw new Error('Ce compte n\'est plus dans l\'équipe'); }
+  if(p[0].nom!==SB.nom || p[0].role!==SB.role){
+    const ancien=SB.nom; SB.nom=p[0].nom; SB.role=p[0].role; await saveSB();
+    if(!state.config.auteur || state.config.auteur===ancien){ state.config.auteur=SB.nom; await saveConfig(); }
+    applyRoleUI();
   }
 }
 async function rafraichirApresSync(){
