@@ -248,7 +248,7 @@
     </svg>
     <div class="brand-txt">
       <h1>Folio</h1>
-      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.3.1</p>
+      <p class="header-sub" id="header-sub">Page après page, ton chantier · v7.3.2</p>
     </div>
   </div>
   <span class="sync-dot" id="sync-dot" title="Statut"></span>
@@ -717,7 +717,6 @@
     </div>
     <button type="button" class="btn btn-primary btn-block" id="lg-go">Se connecter</button>
     <button type="button" class="btn btn-ghost btn-block" id="lg-mode" style="display:none">Première installation (responsable)</button>
-    <button type="button" class="btn btn-ghost btn-block" id="lg-skip">Plus tard (sans synchro)</button>
     <p class="lg-err" id="lg-err"></p>
   </div>
 </div>
@@ -730,7 +729,7 @@
 'use strict';
 
 /* ═══════════ CONSTANTES & ÉTAT ═══════════ */
-const APP_VERSION='7.3.1';
+const APP_VERSION='7.3.2';
 const DB_NAME='journal-travaux-db';
 const DB_VERSION=6;
 const STORES={
@@ -3545,7 +3544,6 @@ function modifierMembre(m){
 $('#lg-go').addEventListener('click',loginGo);
 $('#lg-pin').addEventListener('keydown',e=>{ if(e.key==='Enter') loginGo(); });
 $('#lg-mode').addEventListener('click',()=>setLoginMode(loginMode==='installation'?'connexion':'installation'));
-$('#lg-skip').addEventListener('click',async()=>{ SBS.skip=true; await saveSBS(); hideLogin(); toast('Mode local : tu pourras te connecter dans Réglages'); });
 
 /* ═══════════ INIT ═══════════ */
 (async function init(){
@@ -3559,7 +3557,7 @@ $('#lg-skip').addEventListener('click',async()=>{ SBS.skip=true; await saveSBS()
     renderAccueil();
     syncDot('idle');
     applyRoleUI();
-    if(SB) runSync(); else if(!SBS.skip) showLogin();
+    if(SB) runSync(); else showLogin();               /* v7.3.2 : connexion obligatoire (plus de mode local sans synchro) */
     setInterval(()=>{ if(document.visibilityState==='visible') runSync(); },30000);
     window.addEventListener('online',()=>runSync());
     document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'){ runSync(); checkUpdate(); } });
